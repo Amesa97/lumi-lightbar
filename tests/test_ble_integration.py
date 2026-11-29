@@ -33,6 +33,9 @@ class FakeBLEBackend:
         self.sleep_calls: int = 0
         self.pause_media_calls: int = 0
         self.resume_media_calls: int = 0
+        self.unlock_notifications: list[tuple[str, str]] = []
+        self.lock_notifications: int = 0
+        self.session_role_overrides: list[str] = []
         self.snapshot: dict[str, Any] = {
             "bluetooth_state": "poweredOn",
             "bluetooth_auth": "allowedAlways",
@@ -47,6 +50,8 @@ class FakeBLEBackend:
             "presence": False,
             "has_initial_signal": False,
             "leaving_countdown": None,
+            "session_device_role": "none",
+            "manual_backup_override": False,
             "monitored_name": "Test iPhone",
             "discovered_devices": [],
             "accessibility_trusted": True,
@@ -108,6 +113,15 @@ class FakeBLEBackend:
 
     def resume_media_if_paused(self) -> None:
         self.resume_media_calls += 1
+
+    def notify_screen_unlocked(self, source: str = "manual", triggered_role: str = "") -> None:
+        self.unlock_notifications.append((source, triggered_role))
+
+    def notify_screen_locked(self) -> None:
+        self.lock_notifications += 1
+
+    def set_session_role(self, role: str) -> None:
+        self.session_role_overrides.append(role)
 
     def shutdown(self) -> None:
         return
@@ -741,6 +755,252 @@ class BLEIntegrationTests(unittest.TestCase):
             snap_dedup = backend.get_snapshot()
             self.assertEqual(snap_dedup.get("monitored_uuid"), "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC2")
             self.assertIsNone(snap_dedup.get("backup_uuid"))
+        finally:
+            backend.shutdown()
+
+    def test_approach_delay_validation_and_propagation(self) -> None:
+        self.assertEqual(AppConfig().ble_approach_delay, 1)
+        validate_config_values({"ble_approach_delay": 0})
+        validate_config_values({"ble_approach_delay": 1})
+        validate_config_values({"ble_approach_delay": 2})
+        validate_config_values({"ble_approach_delay": 30})
+        for bad in (-1, 31):
+            with self.assertRaises(ValueError):
+                validate_config_values({"ble_approach_delay": bad})
+
+        cfg = self._make_cfg(ble_approach_delay=3)
+        fake = FakeBLEBackend()
+        mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+        try:
+            mgr.apply_config()
+            self.assertEqual(fake.configured_payloads[-1]["approach_delay"], 3)
+            self.assertEqual(mgr.get_status(screen_locked=True)["approach_delay"], 3)
+        finally:
+            mgr.shutdown()
+
+    def test_awake_fast_unlock_delay_vs_display_wake_delay(self) -> None:
+        cfg = self._make_cfg()
+        fake = FakeBLEBackend()
+        fake.screen_locked = True
+        fake.snapshot.update({
+            "signal_detected": True,
+            "presence": True,
+            "raw_rssi": -46,
+            "estimated_rssi": -46,
+            "active_device_role": "primary",
+        })
+        mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+        mgr.UNLOCK_DELAY_AWAKE_SECONDS = 0.03
+        mgr.UNLOCK_DELAY_SECONDS = 0.22
+        mgr.VERIFY_UNLOCK_TIMEOUT = 0.05
+        try:
+            # Screen already awake -> presence arrival uses fast UNLOCK_DELAY_AWAKE_SECONDS (0.03s)
+            fake.emit({
+                "type": "presence_changed",
+                "presence": True,
+                "reason": "close",
+                "rssi": -46,
+                "device_role": "primary",
+            })
+            time.sleep(0.08)
+            self.assertEqual(fake.submit_calls, 1)
+
+            # Reset and simulate wake from display sleep -> uses UNLOCK_DELAY_SECONDS (0.22s)
+            fake.screen_locked = False
+            mgr.on_screen_unlocked()
+            fake.screen_locked = True
+            mgr.on_screen_locked()
+            mgr.display_asleep = True
+            mgr.on_display_wake()
+            time.sleep(0.08)
+            self.assertEqual(fake.submit_calls, 1)
+            time.sleep(0.20)
+            self.assertEqual(fake.submit_calls, 2)
+        finally:
+            mgr.shutdown()
+
+    def test_session_unlock_and_lock_notifications_across_both_paths(self) -> None:
+        cfg = self._make_cfg(
+            ble_device_uuid="00000000-1111-2222-3333-444444444444",
+            ble_device_name="Primary Watch",
+            ble_backup_device_uuid="55555555-6666-7777-8888-999999999999",
+            ble_backup_device_name="Backup Phone",
+        )
+        fake = FakeBLEBackend()
+        mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+        mgr.UNLOCK_DELAY_SECONDS = 0.02
+        mgr.VERIFY_UNLOCK_TIMEOUT = 0.05
+        try:
+            # 1) Manual unlock notifies backend with source="manual"
+            fake.screen_locked = False
+            mgr.on_screen_unlocked()
+            self.assertEqual(fake.unlock_notifications[-1], ("manual", ""))
+
+            # 2) Lock notifications via on_screen_locked, lock_screen_now, and away auto-lock
+            fake.screen_locked = True
+            mgr.on_screen_locked()
+            self.assertEqual(fake.lock_notifications, 1)
+
+            fake.screen_locked = False
+            mgr.lock_screen_now()
+            self.assertEqual(fake.lock_notifications, 2)
+            mgr.manual_lock = False
+
+            # 3) BLE auto-unlock verified via OS on_screen_unlocked first (no duplicate on verify timer)
+            fake.screen_locked = True
+            fake.snapshot.update({
+                "signal_detected": True,
+                "presence": True,
+                "raw_rssi": -50,
+                "estimated_rssi": -50,
+                "active_device_role": "primary",
+                "session_device_role": "primary",
+            })
+            fake.emit({
+                "type": "presence_changed",
+                "presence": True,
+                "reason": "close",
+                "rssi": -50,
+                "device_role": "primary",
+            })
+            time.sleep(0.04)
+            self.assertEqual(fake.submit_calls, 1)
+            fake.screen_locked = False
+            mgr.on_screen_unlocked()
+            time.sleep(0.06)
+            self.assertEqual(fake.unlock_notifications[-1], ("ble_auto", "primary"))
+            count_after_os = len(fake.unlock_notifications)
+
+            # 4) Away auto-lock notifies backend
+            fake.snapshot.update({"signal_detected": False, "presence": False, "active_device_role": "none"})
+            fake.emit({"type": "presence_changed", "presence": False, "reason": "away", "rssi": -88})
+            self.assertEqual(fake.lock_notifications, 3)
+
+            # 5) BLE auto-unlock verified via _verify_unlock_outcome first (OS notification later does not duplicate)
+            fake.screen_locked = True
+            fake.snapshot.update({
+                "signal_detected": True,
+                "presence": True,
+                "raw_rssi": -52,
+                "estimated_rssi": -52,
+                "active_device_role": "backup",
+                "session_device_role": "backup",
+            })
+            fake.emit({
+                "type": "presence_changed",
+                "presence": True,
+                "reason": "close",
+                "rssi": -52,
+                "device_role": "backup",
+            })
+            time.sleep(0.04)
+            self.assertEqual(fake.submit_calls, 2)
+            fake.screen_locked = False
+            time.sleep(0.08)
+            self.assertEqual(len(fake.unlock_notifications), count_after_os + 1)
+            self.assertEqual(fake.unlock_notifications[-1], ("ble_auto", "backup"))
+            mgr.on_screen_unlocked()
+            self.assertEqual(len(fake.unlock_notifications), count_after_os + 1)
+        finally:
+            mgr.shutdown()
+
+    def test_manual_session_role_switch_and_continuity_header_logging(self) -> None:
+        cfg = self._make_cfg(
+            ble_device_uuid="00000000-1111-2222-3333-444444444444",
+            ble_device_name="Primary Watch",
+            ble_backup_device_uuid="55555555-6666-7777-8888-999999999999",
+            ble_backup_device_name="Backup Phone",
+        )
+        fake = FakeBLEBackend()
+        mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+        try:
+            self.assertFalse(mgr.set_session_device_role("invalid")["ok"])
+            self.assertTrue(mgr.set_session_device_role("backup")["ok"])
+            self.assertTrue(mgr.set_session_device_role("auto")["ok"])
+            self.assertEqual(fake.session_role_overrides, ["backup", "auto"])
+
+            # Single-device config rejects manual role switching.
+            cfg.ble_backup_device_uuid = None
+            self.assertFalse(mgr.set_session_device_role("backup")["ok"])
+            cfg.ble_backup_device_uuid = "55555555-6666-7777-8888-999999999999"
+
+            # Continuity 0x10 4-byte header is logged once per change (no auth-tag logging).
+            fake.snapshot.update({
+                "session_device_role": "primary",
+                "manual_backup_override": False,
+                "primary_status": {
+                    "uuid": cfg.ble_device_uuid,
+                    "nearby": True,
+                    "estimated_rssi": -54,
+                    "continuity_10_hex": "10064b98",
+                },
+            })
+            with self.assertLogs("lightbar_proximity.ble_proximity", level="INFO") as logs:
+                st1 = mgr.get_status(screen_locked=False)
+                st2 = mgr.get_status(screen_locked=False)
+            self.assertEqual(st1["session_device_role"], "primary")
+            self.assertFalse(st1["manual_backup_override"])
+            self.assertEqual(st2["session_device_role"], "primary")
+            c10_lines = [ln for ln in logs.output if "Continuity 0x10 header=10064b98" in ln]
+            self.assertEqual(len(c10_lines), 1)
+
+            # Auto-switch reason & Continuity watch-locked event propagation/logging
+            fake.snapshot.update({
+                "session_device_role": "backup",
+                "manual_backup_override": False,
+                "watch_locked_detected": True,
+                "auto_backup_reason": "primary_watch_locked",
+            })
+            with self.assertLogs("lightbar_proximity.ble_proximity", level="INFO") as role_logs:
+                fake.emit({
+                    "type": "session_role_changed",
+                    "session_device_role": "backup",
+                    "device_role": "backup",
+                    "reason": "primary_watch_locked",
+                    "continuity_10_hex": "10052f38",
+                })
+                st_auto = mgr.get_status(screen_locked=False)
+            self.assertEqual(st_auto["auto_backup_reason"], "primary_watch_locked")
+            self.assertTrue(st_auto["watch_locked_detected"])
+            self.assertTrue(any("header=10052f38" in ln for ln in role_logs.output))
+        finally:
+            mgr.shutdown()
+
+    def test_native_session_binding_approach_delay_and_role_override(self) -> None:
+        backend = NativeBLEBackend()
+        try:
+            backend.configure({
+                "enabled": False,
+                "device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC2",
+                "device_name": "Apple Inc. Watch8,3",
+                "backup_device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC3",
+                "backup_device_name": "Apple Inc. iPhone17,1",
+                "approach_delay": 3,
+            })
+            time.sleep(0.05)
+            snap = backend.get_snapshot()
+            self.assertEqual(snap.get("approach_delay"), 3)
+            self.assertIn(snap.get("session_device_role"), ("pending", "primary", "backup"))
+            self.assertFalse(snap.get("manual_backup_override"))
+            self.assertFalse(snap.get("watch_locked_detected"))
+            self.assertIn("watch_locked", snap.get("primary_status") or {})
+
+            backend.set_session_role("backup")
+            time.sleep(0.05)
+            snap_bak = backend.get_snapshot()
+            self.assertEqual(snap_bak.get("session_device_role"), "backup")
+            self.assertTrue(snap_bak.get("manual_backup_override"))
+
+            backend.set_session_role("auto")
+            time.sleep(0.05)
+            snap_auto = backend.get_snapshot()
+            self.assertFalse(snap_auto.get("manual_backup_override"))
+
+            backend.notify_screen_locked()
+            backend.notify_screen_unlocked(source="manual", triggered_role="")
+            time.sleep(0.05)
+            snap_after = backend.get_snapshot()
+            self.assertEqual(snap_after.get("session_device_role"), "pending")
         finally:
             backend.shutdown()
 

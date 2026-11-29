@@ -606,6 +606,7 @@
                   <span class="meta-tag" id="bleConnModePill">—</span>
                   <span class="meta-tag" id="bleRssiPill">— dBm</span>
                   <span class="meta-tag ok" id="bleActiveRolePill" hidden></span>
+                  <button type="button" class="chip-btn" id="bleSwitchSessionRoleBtn" hidden></button>
                   <span class="meta-tag warn" id="blePausedTag" hidden data-i18n="ble_paused_tag">已暂停</span>
                 </div>
               </div>
@@ -798,6 +799,20 @@
               <p class="card-sub" data-i18n="ble_rssi_hint">信号 ≥ 解锁阈值判定靠近，信号 &lt; 锁定阈值开始离开倒计时（数值越接近 0 距离越近）</p>
 
               <div class="rule-rows mt-sm">
+                <div class="rule-row stack-row">
+                  <div>
+                    <div class="rule-title" data-i18n="ble_approach_delay_label">靠近防抖确认（防路过误触发）</div>
+                    <div class="rule-desc" data-i18n="ble_approach_delay_desc">需连续停留在解锁距离内超过该时长才触发唤醒、亮灯或解锁</div>
+                  </div>
+                  <div class="chip-row" id="bleApproachDelayChips">
+                    <button type="button" class="chip-btn" data-val="0">0s</button>
+                    <button type="button" class="chip-btn" data-val="1">1s</button>
+                    <button type="button" class="chip-btn" data-val="2">2s</button>
+                    <button type="button" class="chip-btn" data-val="3">3s</button>
+                    <button type="button" class="chip-btn" data-val="5">5s</button>
+                  </div>
+                </div>
+
                 <div class="rule-row stack-row">
                   <div class="rule-title" data-i18n="ble_lock_delay_label">离开延迟锁屏</div>
                   <div class="chip-row" id="bleLockDelayChips">

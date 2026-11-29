@@ -129,14 +129,20 @@ class NativeBLEBackend:
         lib.lumi_ble_shutdown.argtypes = []
         lib.lumi_ble_shutdown.restype = None
 
-        # 新增导出：旧版 dylib 没有该符号时必须安全降级（视为可读）。
-        try:
-            fn = lib.lumi_ble_password_readable
-            fn.argtypes = []
-            fn.restype = ctypes.c_int32
-            self._password_readable_fn: Optional[Any] = fn
-        except AttributeError:
-            self._password_readable_fn = None
+        # 新增导出：旧版 dylib 没有该符号时必须安全降级。
+        for attr_name, fn_name, argtypes, restype in (
+            ("_password_readable_fn", "lumi_ble_password_readable", [], ctypes.c_int32),
+            ("_notify_unlocked_fn", "lumi_ble_notify_screen_unlocked", [ctypes.c_char_p, ctypes.c_char_p], None),
+            ("_notify_locked_fn", "lumi_ble_notify_screen_locked", [], None),
+            ("_set_session_role_fn", "lumi_ble_set_session_role", [ctypes.c_char_p], None),
+        ):
+            try:
+                fn = getattr(lib, fn_name)
+                fn.argtypes = argtypes
+                fn.restype = restype
+                setattr(self, attr_name, fn)
+            except AttributeError:
+                setattr(self, attr_name, None)
 
     @property
     def available(self) -> bool:
@@ -220,6 +226,21 @@ class NativeBLEBackend:
     def resume_media_if_paused(self) -> None:
         self._lib.lumi_ble_resume_media_if_paused()
 
+    def notify_screen_unlocked(self, source: str = "manual", triggered_role: str = "") -> None:
+        fn = getattr(self, "_notify_unlocked_fn", None)
+        if fn is not None:
+            fn((source or "manual").encode("utf-8"), (triggered_role or "").encode("utf-8"))
+
+    def notify_screen_locked(self) -> None:
+        fn = getattr(self, "_notify_locked_fn", None)
+        if fn is not None:
+            fn()
+
+    def set_session_role(self, role: str) -> None:
+        fn = getattr(self, "_set_session_role_fn", None)
+        if fn is not None:
+            fn((role or "auto").encode("utf-8"))
+
     def shutdown(self) -> None:
         self._lib.lumi_ble_shutdown()
 
@@ -256,6 +277,11 @@ class UnavailableBLEBackend:
             "presence": False,
             "has_initial_signal": False,
             "active_device_role": "none",
+            "session_device_role": "none",
+            "manual_backup_override": False,
+            "manual_primary_override": False,
+            "watch_locked_detected": False,
+            "auto_backup_reason": None,
             "discovered_devices": [],
             "accessibility_trusted": False,
             "has_password": False,
@@ -298,6 +324,15 @@ class UnavailableBLEBackend:
     def resume_media_if_paused(self) -> None:
         return
 
+    def notify_screen_unlocked(self, source: str = "manual", triggered_role: str = "") -> None:
+        return
+
+    def notify_screen_locked(self) -> None:
+        return
+
+    def set_session_role(self, role: str) -> None:
+        return
+
     def shutdown(self) -> None:
         return
 
@@ -306,6 +341,7 @@ class BLEProximityManager:
     """统一管理内置 BLE 近场状态机、4 阶段状态诊断、独立灯光联动与系统锁屏/解锁。"""
 
     UNLOCK_DELAY_SECONDS = 0.5
+    UNLOCK_DELAY_AWAKE_SECONDS = 0.2
     VERIFY_UNLOCK_TIMEOUT = 3.5
     WAKE_RECOVERY_DELAY = 1.0
     PASSWORD_READABLE_RECHECK_SECONDS = 30.0
@@ -354,6 +390,8 @@ class BLEProximityManager:
         self._stopped: bool = False
         self._configured_devices: tuple[Optional[str], Optional[str]] = (None, None)
         self._unlock_generation: int = 0
+        self._last_unlock_trigger_role: str = ""
+        self._last_logged_primary_c10_hex: Optional[str] = None
         # 钥匙串可读性缓存（None = 需要重新检查）
         self._pw_readable_cache: Optional[bool] = None
         self._pw_readable_checked_mono: float = -999.0
@@ -371,6 +409,7 @@ class BLEProximityManager:
             "backup_device_name": c.ble_backup_device_name or "",
             "unlock_rssi": int(c.ble_unlock_rssi),
             "lock_rssi": min(int(c.ble_lock_rssi), int(c.ble_unlock_rssi)),
+            "approach_delay": max(0, min(30, int(getattr(c, "ble_approach_delay", 1)))),
             "lock_delay": int(c.ble_lock_delay),
             "signal_timeout": int(c.ble_signal_timeout),
             "passive_mode": bool(c.ble_passive_mode),
@@ -380,6 +419,9 @@ class BLEProximityManager:
             next_devices = (c.ble_device_uuid, c.ble_backup_device_uuid)
             device_changed = self._configured_devices != next_devices
             self._configured_devices = next_devices
+            if device_changed:
+                self._last_unlock_trigger_role = ""
+                self._last_logged_primary_c10_hex = None
             if device_changed or not c.ble_enabled or c.ble_paused:
                 self._cancel_wake_retry_locked()
                 self._cancel_unlock_timers_locked()
@@ -394,6 +436,41 @@ class BLEProximityManager:
                     self.unlock_attempt_failed = False
                     self.unlock_failure_code = None
                     self.unlock_exec_status = "idle"
+
+    def _notify_backend_screen_unlocked(self, *, source: str, triggered_role: str = "") -> None:
+        fn = getattr(self.backend, "notify_screen_unlocked", None)
+        if callable(fn):
+            fn(source=source, triggered_role=triggered_role)
+
+    def _notify_backend_screen_locked(self) -> None:
+        fn = getattr(self.backend, "notify_screen_locked", None)
+        if callable(fn):
+            fn()
+
+    def set_session_device_role(self, role: str, lang: Optional[str] = None) -> dict[str, Any]:
+        """在双设备模式下手动切换本轮主/备用追踪设备（如手表充电时临时切给手机）。"""
+        eff_lang = lang if lang is not None else getattr(self._get_config(), "language", "auto")
+        norm = str(role or "").strip().lower()
+        if norm not in ("auto", "primary", "backup"):
+            return {
+                "ok": False,
+                "error": _ble_tr(eff_lang, f"未知会话设备角色: {role}", f"Unknown session device role: {role}"),
+            }
+        c = self._get_config()
+        if not (c.ble_enabled and c.ble_device_uuid and c.ble_backup_device_uuid):
+            return {
+                "ok": False,
+                "error": _ble_tr(
+                    eff_lang,
+                    "需同时开启感应并配置主设备与备用设备后才能切换",
+                    "Enable proximity sensing with both primary and backup devices first",
+                ),
+            }
+        fn = getattr(self.backend, "set_session_role", None)
+        if callable(fn):
+            fn(norm)
+        self._notify_ui()
+        return {"ok": True, "role": norm}
 
     def should_sync_system_lighting(self) -> bool:
         """当内置 BLE 开启时，桌面灯光是否允许响应近场与锁屏/唤醒联动。"""
@@ -498,6 +575,7 @@ class BLEProximityManager:
         if self.backend.is_screen_locked():
             with self._lock:
                 self.manual_lock = True
+            self._notify_backend_screen_locked()
             return {"ok": True, "already_locked": True}
         with self._lock:
             self.manual_lock = True
@@ -508,6 +586,8 @@ class BLEProximityManager:
             use_screensaver=bool(c.ble_use_screensaver),
             sleep_display=bool(c.ble_sleep_display_on_lock),
         )
+        if ok:
+            self._notify_backend_screen_locked()
         return {"ok": ok, "manual_lock": True}
 
     # -------------------- 系统睡眠 / 屏幕 / 锁屏生命周期通知 --------------------
@@ -558,6 +638,7 @@ class BLEProximityManager:
         with self._lock:
             if self.unlock_exec_status == "verified_unlocked":
                 self.unlock_exec_status = "idle"
+        self._notify_backend_screen_locked()
         self._notify_ui()
 
     def on_screen_unlocked(self) -> None:
@@ -587,6 +668,12 @@ class BLEProximityManager:
                 self.last_verified_unlock_time = time.strftime("%H:%M:%S")
             else:
                 self.unlock_exec_status = "manual_unlocked"
+            trigger_role = self._last_unlock_trigger_role if was_ble_unlock else ""
+
+        self._notify_backend_screen_unlocked(
+            source="ble_auto" if was_ble_unlock else "manual",
+            triggered_role=trigger_role,
+        )
 
         if c.ble_enabled and not c.ble_paused:
             if c.ble_pause_now_playing:
@@ -629,7 +716,43 @@ class BLEProximityManager:
             reason = str(payload.get("reason") or "")
             raw_rssi = payload.get("rssi")
             rssi_val = int(raw_rssi) if isinstance(raw_rssi, (int, float)) else None
-            self._handle_presence_transition(presence=presence, reason=reason, rssi=rssi_val)
+            dev_role = str(payload.get("device_role") or "").strip()
+            self._handle_presence_transition(
+                presence=presence,
+                reason=reason,
+                rssi=rssi_val,
+                device_role=dev_role,
+            )
+            self._notify_ui()
+            return
+
+        if ev_type == "session_role_changed":
+            reason = str(payload.get("reason") or "").strip()
+            sess_role = str(payload.get("session_device_role") or "").strip()
+            c10_hex = payload.get("continuity_10_hex")
+            if reason == "primary_watch_locked":
+                if isinstance(c10_hex, str) and c10_hex:
+                    logger.info(
+                        "BLE primary watch locked/charging (header=%s), switching session role=%s",
+                        c10_hex,
+                        sess_role or "backup",
+                    )
+                else:
+                    logger.info(
+                        "BLE primary watch locked/charging, switching session role=%s",
+                        sess_role or "backup",
+                    )
+            elif reason == "primary_watch_unlocked":
+                logger.info(
+                    "BLE primary watch unlocked (header=%s), restoring session role=%s",
+                    c10_hex if isinstance(c10_hex, str) and c10_hex else "-",
+                    sess_role or "primary",
+                )
+            elif reason == "primary_grace_confirmed":
+                logger.info(
+                    "BLE primary confirmed during unlock grace window, switching session role=%s",
+                    sess_role or "primary",
+                )
             self._notify_ui()
             return
 
@@ -662,6 +785,7 @@ class BLEProximityManager:
         presence: bool,
         reason: str,
         rssi: Optional[int],
+        device_role: str = "",
     ) -> None:
         c = self._get_config()
         if not c.ble_enabled:
@@ -670,6 +794,9 @@ class BLEProximityManager:
         if presence:
             if c.ble_paused:
                 return
+            if device_role in ("primary", "backup"):
+                with self._lock:
+                    self._last_unlock_trigger_role = device_role
             # 1) 唤醒屏幕（独立于灯光与自动解锁）
             if self.display_asleep and not self.system_asleep and c.ble_wake_on_proximity:
                 self._start_wake_display_with_retries()
@@ -679,7 +806,7 @@ class BLEProximityManager:
                 self._emit_light_event("ble_close", rssi)
 
             # 3) 自动解锁评估（独立于环境光/局域网等照明条件）
-            self._schedule_try_unlock_if_eligible()
+            self._schedule_try_unlock_if_eligible(fast=(not self.display_asleep))
             return
 
         # presence == False ("away" / "lost")
@@ -705,6 +832,7 @@ class BLEProximityManager:
                 sleep_display=bool(c.ble_sleep_display_on_lock),
             )
             if locked_ok:
+                self._notify_backend_screen_locked()
                 with self._lock:
                     self.last_auto_lock_time = time.strftime("%H:%M:%S")
                     self.last_auto_lock_reason = reason
@@ -762,7 +890,7 @@ class BLEProximityManager:
             self._verify_timer.cancel()
             self._verify_timer = None
 
-    def _schedule_try_unlock_if_eligible(self) -> None:
+    def _schedule_try_unlock_if_eligible(self, *, fast: bool = False) -> None:
         c = self._get_config()
         if not c.ble_enabled or c.ble_paused or not c.ble_auto_unlock_enabled:
             return
@@ -788,8 +916,13 @@ class BLEProximityManager:
                 # 在屏保且勾选“唤醒免解锁”时仅唤出登录面板，不输入密码
                 return
 
+            delay_sec = (
+                min(self.UNLOCK_DELAY_AWAKE_SECONDS, self.UNLOCK_DELAY_SECONDS)
+                if fast
+                else self.UNLOCK_DELAY_SECONDS
+            )
             t = threading.Timer(
-                self.UNLOCK_DELAY_SECONDS, self._execute_unlock_attempt,
+                delay_sec, self._execute_unlock_attempt,
                 args=(self._unlock_generation,),
             )
             t.daemon = True
@@ -822,9 +955,15 @@ class BLEProximityManager:
         if not self.backend.is_screen_locked():
             return
 
+        raw_sess = str(snap.get("session_device_role") or "").strip()
+        raw_act = str(snap.get("active_device_role") or "").strip()
+        snap_trigger_role = raw_sess if raw_sess in ("primary", "backup") else (raw_act if raw_act in ("primary", "backup") else "")
+
         with self._lock:
             if generation != self._unlock_generation or self.unlock_exec_status == "verifying":
                 return
+            if snap_trigger_role:
+                self._last_unlock_trigger_role = snap_trigger_role
             # Set this before submission: the OS notification can arrive inside the native call.
             self.unlock_exec_status = "verifying"
             self.unlock_failure_code = None
@@ -886,11 +1025,16 @@ class BLEProximityManager:
                 self.unlock_attempt_failed = False
                 self.last_verified_unlock_time = time.strftime("%H:%M:%S")
                 verified = True
+                trigger_role = self._last_unlock_trigger_role
             else:
                 self.unlock_exec_status = "failed"
                 self.unlock_failure_code = "still_locked_after_keystrokes"
                 self.unlock_attempt_failed = True
                 verified = False
+                trigger_role = ""
+
+        if verified:
+            self._notify_backend_screen_unlocked(source="ble_auto", triggered_role=trigger_role)
 
         if verified and c.ble_enabled and not c.ble_paused:
             if c.ble_pause_now_playing:
@@ -1085,11 +1229,40 @@ class BLEProximityManager:
             backup_name = f"BLE {c.ble_backup_device_uuid[:8]}"
 
         raw_active_role = str(snap.get("active_device_role") or "").strip()
+        raw_session_role = str(snap.get("session_device_role") or "").strip()
+        dual_configured = bool(c.ble_device_uuid and c.ble_backup_device_uuid)
+        if not dual_configured:
+            if c.ble_device_uuid:
+                session_role = "primary"
+            elif c.ble_backup_device_uuid:
+                session_role = "backup"
+            else:
+                session_role = "none"
+        else:
+            if raw_session_role in ("primary", "backup", "pending"):
+                session_role = raw_session_role
+            elif raw_active_role in ("primary", "backup"):
+                session_role = raw_active_role
+            else:
+                session_role = "pending"
+
+        manual_backup_override = bool(dual_configured and snap.get("manual_backup_override"))
+        manual_primary_override = bool(dual_configured and snap.get("manual_primary_override"))
+        watch_locked_detected = bool(dual_configured and snap.get("watch_locked_detected"))
+        raw_auto_backup_reason = snap.get("auto_backup_reason")
+        auto_backup_reason = (
+            str(raw_auto_backup_reason)
+            if (dual_configured and not manual_backup_override and session_role == "backup" and isinstance(raw_auto_backup_reason, str) and raw_auto_backup_reason)
+            else None
+        )
+
         if signal_detected:
             if raw_active_role == "backup" and c.ble_backup_device_uuid:
                 active_role = "backup"
             elif raw_active_role == "primary" and c.ble_device_uuid:
                 active_role = "primary"
+            elif session_role == "backup" and c.ble_backup_device_uuid:
+                active_role = "backup"
             elif c.ble_device_uuid:
                 active_role = "primary"
             elif c.ble_backup_device_uuid:
@@ -1108,6 +1281,23 @@ class BLEProximityManager:
             active_uuid = c.ble_backup_device_uuid
             active_name = backup_name
 
+        primary_status = snap.get("primary_status")
+        if isinstance(primary_status, dict):
+            c10_hex = primary_status.get("continuity_10_hex")
+            if isinstance(c10_hex, str) and c10_hex:
+                should_log_c10 = False
+                with self._lock:
+                    if c10_hex != self._last_logged_primary_c10_hex:
+                        self._last_logged_primary_c10_hex = c10_hex
+                        should_log_c10 = True
+                if should_log_c10:
+                    logger.info(
+                        "BLE primary Continuity 0x10 header=%s nearby=%s rssi=%s",
+                        c10_hex,
+                        bool(primary_status.get("nearby")),
+                        primary_status.get("estimated_rssi"),
+                    )
+
         return {
             "native_available": self.backend.available,
             "enabled": bool(c.ble_enabled),
@@ -1117,9 +1307,14 @@ class BLEProximityManager:
             "backup_device_uuid": c.ble_backup_device_uuid,
             "backup_device_name": backup_name,
             "active_device_role": active_role,
+            "session_device_role": session_role,
+            "manual_backup_override": manual_backup_override,
+            "manual_primary_override": manual_primary_override,
+            "watch_locked_detected": watch_locked_detected,
+            "auto_backup_reason": auto_backup_reason,
             "active_device_uuid": active_uuid,
             "active_device_name": active_name,
-            "primary_status": snap.get("primary_status"),
+            "primary_status": primary_status,
             "backup_status": snap.get("backup_status"),
             "bluetooth_state": bt_state,
             "bluetooth_auth": bt_auth,
@@ -1177,6 +1372,7 @@ class BLEProximityManager:
             "run_event_script": bool(c.ble_run_event_script),
             "unlock_rssi": int(c.ble_unlock_rssi),
             "lock_rssi": int(c.ble_lock_rssi),
+            "approach_delay": max(0, min(30, int(getattr(c, "ble_approach_delay", 1)))),
             "lock_delay": int(c.ble_lock_delay),
             "signal_timeout": int(c.ble_signal_timeout),
             "scan_min_rssi": int(c.ble_scan_min_rssi),

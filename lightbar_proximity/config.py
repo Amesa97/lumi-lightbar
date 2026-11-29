@@ -230,6 +230,7 @@ class AppConfig:
     ble_passive_mode: bool = False
     ble_unlock_rssi: int = -60
     ble_lock_rssi: int = -80
+    ble_approach_delay: int = 1
     ble_lock_delay: int = 5
     ble_signal_timeout: int = 60
     ble_scan_min_rssi: int = -70
@@ -349,6 +350,7 @@ def validate_config_values(values: dict, lang: Optional[str] = None) -> dict:
         "ble_unlock_rssi": (-95, -30),
         "ble_lock_rssi": (-95, -30),
         "ble_scan_min_rssi": (-100, -30),
+        "ble_approach_delay": (0, 30),
         "ble_lock_delay": (1, 600),
         "ble_signal_timeout": (10, 1800),
         "seated_hid_idle_seconds": (60, 3600),

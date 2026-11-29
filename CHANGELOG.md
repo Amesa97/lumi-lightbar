@@ -1,3 +1,14 @@
+# Lumi 1.5.0
+
+- **双蓝牙设备会话绑定与手表充电/锁表识别**：
+  - 原生蓝牙层解析 Apple Watch Continuity `0x10 0x05` 广播头（需连续 2 次采样 `12s–120s` 确认，且活跃连接期间每 `20s` 触发 `1.5s` 短扫描刷新状态），当手表放置在桌面充电或离腕锁定、用户携带备用设备离开时自动交由备用设备接管。
+  - 新增系统锁屏/解锁会话状态同步（`lumi_ble_notify_screen_unlocked` / `lumi_ble_notify_screen_locked`）、解锁后主设备宽限窗口与主设备返回桌前自动收回控制权；在控制台「感应」页、菜单栏小面板 `⋯` 菜单与原生右键 `NSMenu` 新增一键「切至备用设备 / 恢复主设备优先」（`lumi_ble_set_session_role`）。
+- **靠近防抖确认（防路过误触发）与解锁提速**：
+  - 新增可调靠近防抖时长配置 `ble_approach_delay`（`0–30s`，默认 `1s`），连续停留在解锁距离内超过设定时长后才触发唤醒、亮灯或自动解锁。
+  - 优化锁屏/离开/靠近阶段的活跃轮询间隔（`0.5s`，在座稳态回落至 `2.0s`）、迟滞阈值判断与亮屏快速解锁延迟（`0.2s`），缩短走近电脑时的解锁响应时间。
+- **原生蓝牙稳定性与断连恢复**：
+  - 补全 `didDisconnectPeripheral` / `didFailToConnect` 与 `readRSSI` 失败恢复逻辑，修复 `reconcileActiveSlot` 中的 Swift `inout` 独占访问隐患，并在 `tests/test_ble_integration.py` 与 `tests/test_ui_client.cjs` 补充双设备会话绑定、角色切换及防抖覆盖测试。
+
 # Lumi 1.4.9
 
 - **界面信息架构与菜单栏图标重构（M1）**：

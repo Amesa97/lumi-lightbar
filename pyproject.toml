@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lumi-lightbar"
-version = "1.4.9"
+version = "1.5.0"
 description = "Lumi — macOS ambient smart desk lighting, Bluetooth proximity lock/unlock & wireless peripheral battery hub"
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}

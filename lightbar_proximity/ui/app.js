@@ -1691,9 +1691,11 @@
     var backupUuid = ble.backup_device_uuid || "";
     var hasAnyDevice = !!(curUuid || backupUuid);
     var activeRole = ble.active_device_role || "none";
+    var sessionRole = ble.session_device_role || activeRole || "none";
+    var manualBackup = !!ble.manual_backup_override;
     var displayName = "";
-    if (activeRole === "backup" && backupUuid) {
-      displayName = ble.active_device_name || ble.backup_device_name || t("ble_device_current_suffix");
+    if (sessionRole === "backup" && backupUuid) {
+      displayName = (activeRole === "backup" ? ble.active_device_name : null) || ble.backup_device_name || t("ble_device_current_suffix");
     } else if (curUuid) {
       displayName = ble.device_name || t("ble_device_current_suffix");
     } else if (backupUuid) {
@@ -1711,14 +1713,39 @@
 
     var rolePill = $("bleActiveRolePill");
     if (rolePill) {
-      if (activeRole === "backup" && backupUuid) {
+      if (curUuid && backupUuid) {
+        if (sessionRole === "backup") {
+          rolePill.hidden = false;
+          rolePill.textContent = manualBackup
+            ? t("ble_active_role_backup_manual")
+            : (ble.auto_backup_reason === "primary_watch_locked"
+                ? t("ble_active_role_backup_charging")
+                : t("ble_active_role_backup"));
+        } else if (sessionRole === "primary") {
+          rolePill.hidden = false;
+          rolePill.textContent = t("ble_active_role_primary");
+        } else if (sessionRole === "pending") {
+          rolePill.hidden = false;
+          rolePill.textContent = t("ble_active_role_pending");
+        } else {
+          rolePill.hidden = true;
+        }
+      } else if (activeRole === "backup" && backupUuid) {
         rolePill.hidden = false;
         rolePill.textContent = t("ble_active_role_backup");
-      } else if (activeRole === "primary" && curUuid && backupUuid) {
-        rolePill.hidden = false;
-        rolePill.textContent = t("ble_active_role_primary");
       } else {
         rolePill.hidden = true;
+      }
+    }
+
+    var switchRoleBtn = $("bleSwitchSessionRoleBtn");
+    if (switchRoleBtn) {
+      var canSwitchRole = !!(ble.enabled && curUuid && backupUuid);
+      switchRoleBtn.hidden = !canSwitchRole;
+      if (canSwitchRole) {
+        var isBackupSession = sessionRole === "backup";
+        switchRoleBtn.textContent = isBackupSession ? t("ble_switch_to_primary_btn") : t("ble_switch_to_backup_btn");
+        switchRoleBtn.setAttribute("data-target-role", isBackupSession ? "auto" : "backup");
       }
     }
 
@@ -1836,6 +1863,9 @@
       $("bleLockRssiLabel").textContent = lr + " dBm";
     }
 
+    document.querySelectorAll("#bleApproachDelayChips [data-val]").forEach(function (b) {
+      b.classList.toggle("active", Number(b.getAttribute("data-val")) === Number(ble.approach_delay != null ? ble.approach_delay : 1));
+    });
     document.querySelectorAll("#bleLockDelayChips [data-val]").forEach(function (b) {
       b.classList.toggle("active", Number(b.getAttribute("data-val")) === Number(ble.lock_delay || 5));
     });
@@ -3401,6 +3431,13 @@
       var curPaused = !!(state && state.ble && state.ble.paused);
       saveConfig({ ble_paused: !curPaused });
     });
+    var switchRoleBtn = $("bleSwitchSessionRoleBtn");
+    if (switchRoleBtn) {
+      switchRoleBtn.addEventListener("click", function () {
+        var targetRole = switchRoleBtn.getAttribute("data-target-role") || "backup";
+        runAction({ action: "ble_set_session_role", role: targetRole });
+      });
+    }
     $("bleEnabledSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_enabled: e.target.checked });
     });
@@ -3492,6 +3529,11 @@
       commitBleRssi(pair[0], pair[1]);
     });
 
+    document.querySelectorAll("#bleApproachDelayChips [data-val]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        saveConfig({ ble_approach_delay: Number(b.getAttribute("data-val")) });
+      });
+    });
     document.querySelectorAll("#bleLockDelayChips [data-val]").forEach(function (b) {
       b.addEventListener("click", function () {
         saveConfig({ ble_lock_delay: Number(b.getAttribute("data-val")) });

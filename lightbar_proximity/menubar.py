@@ -786,6 +786,13 @@ class LightBarDelegate(NSObject):
         self._ble_pause_item.setTarget_(self)
         menu.addItem_(self._ble_pause_item)
 
+        self._ble_role_switch_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            "切至备用设备", "onMenuToggleBleSessionRole:", ""
+        )
+        self._ble_role_switch_item.setTarget_(self)
+        self._ble_role_switch_item.setHidden_(True)
+        menu.addItem_(self._ble_role_switch_item)
+
         self._lock_now_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
             "立即锁定屏幕", "onMenuLockScreenNow:", "l"
         )
@@ -1202,6 +1209,17 @@ class LightBarDelegate(NSObject):
     def onMenuToggleBlePause_(self, sender) -> None:
         cur_cfg: AppConfig = self._state["config"]
         self._enqueue_task({"kind": "set_config", "updates": {"ble_paused": not cur_cfg.ble_paused}})
+
+    def onMenuToggleBleSessionRole_(self, sender) -> None:
+        ble_mgr = self._state.get("ble_manager")
+        if ble_mgr is None:
+            return
+        cur_cfg: AppConfig = self._state["config"]
+        engine: ProximityEngine = self._state["engine"]
+        ble_st = ble_mgr.get_status(screen_locked=engine.screen_locked)
+        cur_role = str(ble_st.get("session_device_role") or "")
+        next_role = "auto" if cur_role == "backup" else "backup"
+        ble_mgr.set_session_device_role(next_role, lang=resolve_language(cur_cfg.language))
 
     def onMenuLockScreenNow_(self, sender) -> None:
         ble_mgr = self._state.get("ble_manager")
@@ -1831,6 +1849,20 @@ class LightBarDelegate(NSObject):
         self._ble_pause_item.setState_(
             NSControlStateValueOn if (cfg.ble_enabled and cfg.ble_paused) else NSControlStateValueOff
         )
+        dual_ble = bool(cfg.ble_enabled and cfg.ble_device_uuid and cfg.ble_backup_device_uuid)
+        ble_mgr = self._state.get("ble_manager")
+        if dual_ble and ble_mgr is not None:
+            ble_st = ble_mgr.get_status(screen_locked=engine.screen_locked)
+            is_backup_sess = str(ble_st.get("session_device_role") or "") == "backup"
+            self._ble_role_switch_item.setHidden_(False)
+            self._ble_role_switch_item.setTitle_(
+                _tr(lang, "恢复主设备优先", "Restore Primary Priority")
+                if is_backup_sess
+                else _tr(lang, "切至备用设备", "Switch to Backup Device")
+            )
+            self._ble_role_switch_item.setEnabled_(True)
+        else:
+            self._ble_role_switch_item.setHidden_(True)
         self._lock_now_item.setTitle_(_tr(lang, "立即锁定屏幕", "Lock Screen Now"))
         self._language_parent.setTitle_(_tr(lang, "语言 / Language", "Language / 语言"))
         for code, l_item in self._lang_items.items():
@@ -2512,6 +2544,8 @@ def run_menubar_daemon(show_controls: bool = False) -> int:
                     )
                 )
             cur_cfg.ble_lock_rssi = req_lock
+        if "ble_approach_delay" in updates:
+            cur_cfg.ble_approach_delay = max(0, min(30, int(updates["ble_approach_delay"])))
         if "ble_lock_delay" in updates:
             cur_cfg.ble_lock_delay = max(1, min(600, int(updates["ble_lock_delay"])))
         if "ble_signal_timeout" in updates:
@@ -5265,6 +5299,11 @@ def run_menubar_daemon(show_controls: bool = False) -> int:
                 return _submit_task("set_config", updates=updates_dict)
             if act == "ble_lock_now":
                 res = ble_manager.lock_screen_now()
+                schedule_ui_refresh()
+                return res
+            if act == "ble_set_session_role":
+                role = str(body.get("role") or "auto").strip().lower()
+                res = ble_manager.set_session_device_role(role, lang=lang)
                 schedule_ui_refresh()
                 return res
             if act == "ble_prompt_password":

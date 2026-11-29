@@ -168,6 +168,8 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     'bleBackupDeviceDropdownMenu',
     'bleBackupDeviceSelect',
     'bleActiveRolePill',
+    'bleSwitchSessionRoleBtn',
+    'bleApproachDelayChips',
     'bleLockNowBtn',
     'bleAdvancedDetails',
     'rhythmCurveSvg',
@@ -1327,9 +1329,21 @@ test('Tier 5 frontend hardening: error reversions, warning preservation, focus r
     assert.equal(popH.doc.getElementById('popToast').textContent, '部分灯具未响应 (1/2)');
 
     // 2b. #popMoreMenu theme & lang buttons retain data-no-busy="true" and focus
-    for (const id of ['moreBlePauseBtn', 'moreThemeBtn', 'moreLangBtn', 'moreQuitBtn']) {
+    for (const id of ['moreBlePauseBtn', 'moreBleRoleSwitchBtn', 'moreThemeBtn', 'moreLangBtn', 'moreQuitBtn']) {
       assert.equal(popH.doc.getElementById(id).getAttribute('data-no-busy'), 'true');
     }
+    assert.equal(popH.doc.getElementById('moreBleRoleSwitchBtn').hidden, true);
+    popState.ble = {
+      enabled: true,
+      paused: false,
+      device_uuid: 'ble-1',
+      backup_device_uuid: 'ble-2',
+      session_device_role: 'primary',
+    };
+    popH.win.__lbRefresh();
+    await popH.flushMicrotasks();
+    assert.equal(popH.doc.getElementById('moreBleRoleSwitchBtn').hidden, false);
+    assert.equal(popH.doc.getElementById('moreBleRoleSwitchBtn').textContent, '本轮切至备用设备');
     popH.doc.getElementById('popMoreBtn').dispatchEvent({ type: 'click' });
     const themeBtn = popH.doc.getElementById('moreThemeBtn');
     themeBtn.focus();
@@ -1374,13 +1388,24 @@ test('Backup BLE device dropdown selects, blocks duplicate primary, unbinds, ret
     },
   });
   const postedActions = [];
+  const postedConfigs = [];
   const h = createDomTestHarness('index.html', 'app.js', async (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : null;
     if (url === '/api/state') return response(bleState);
+    if (url === '/api/config' && body) {
+      postedConfigs.push(body);
+      if ('ble_approach_delay' in body) {
+        bleState.ble.approach_delay = body.ble_approach_delay;
+      }
+      return response({ ok: true, state: bleState });
+    }
     if (url === '/api/action' && body) {
       postedActions.push(body);
       if (body.action === 'clear_pending_tab') {
         bleState.pending_dashboard_tab = null;
+      } else if (body.action === 'ble_set_session_role') {
+        bleState.ble.session_device_role = body.role === 'backup' ? 'backup' : 'primary';
+        bleState.ble.manual_backup_override = (body.role === 'backup');
       } else if (body.action === 'ble_select_device' && body.slot === 'backup') {
         if (!body.uuid) {
           bleState.ble.backup_device_uuid = null;
@@ -1399,8 +1424,9 @@ test('Backup BLE device dropdown selects, blocks duplicate primary, unbinds, ret
   assert.ok(postedActions.some(a => a.action === 'clear_pending_tab'));
   assert.equal(h.doc.getElementById('tab-lighting').classList.contains('active'), true);
 
-  // Primary active without backup keeps #bleActiveRolePill hidden
+  // Primary active without backup keeps #bleActiveRolePill and #bleSwitchSessionRoleBtn hidden
   assert.equal(h.doc.getElementById('bleActiveRolePill').hidden, true);
+  assert.equal(h.doc.getElementById('bleSwitchSessionRoleBtn').hidden, true);
 
   // Open backup dropdown via keyboard -> skips disabled primary (ble-1) and focuses ble-2
   const bakBtn = h.doc.getElementById('bleBackupDeviceDropdownBtn');
@@ -1426,6 +1452,34 @@ test('Backup BLE device dropdown selects, blocks duplicate primary, unbinds, ret
   assert.equal(h.doc.getElementById('bleBackupDeviceDropdownLabel').textContent, 'Apple Watch');
   assert.equal(h.doc.getElementById('bleActiveRolePill').hidden, false);
   assert.equal(h.doc.getElementById('bleActiveRolePill').textContent, '主设备在线');
+  assert.equal(h.doc.getElementById('bleSwitchSessionRoleBtn').hidden, false);
+  assert.equal(h.doc.getElementById('bleSwitchSessionRoleBtn').textContent, '切至备用设备');
+
+  // Click #bleSwitchSessionRoleBtn -> switches to manual backup override
+  h.doc.getElementById('bleSwitchSessionRoleBtn').dispatchEvent({ type: 'click' });
+  await h.flushMicrotasks();
+  assert.ok(postedActions.some(a => a.action === 'ble_set_session_role' && a.role === 'backup'));
+  assert.equal(h.doc.getElementById('bleActiveRolePill').textContent, '已切至备用设备');
+  assert.equal(h.doc.getElementById('bleSwitchSessionRoleBtn').textContent, '恢复主设备优先');
+  h.doc.getElementById('bleSwitchSessionRoleBtn').dispatchEvent({ type: 'click' });
+  await h.flushMicrotasks();
+  assert.ok(postedActions.some(a => a.action === 'ble_set_session_role' && a.role === 'auto'));
+  delete bleState.ble.session_device_role;
+  delete bleState.ble.manual_backup_override;
+
+  // Approach delay chip saves ble_approach_delay (1s and 3s)
+  const appChip1 = h.doc.querySelectorAll('#bleApproachDelayChips [data-val="1"]')[0];
+  assert.ok(appChip1, 'missing 1s approach delay chip');
+  appChip1.dispatchEvent({ type: 'click' });
+  await h.flushMicrotasks();
+  assert.ok(postedConfigs.some(c => c.ble_approach_delay === 1));
+  assert.equal(appChip1.classList.contains('active'), true);
+
+  const appChip3 = h.doc.querySelectorAll('#bleApproachDelayChips [data-val="3"]')[0];
+  appChip3.dispatchEvent({ type: 'click' });
+  await h.flushMicrotasks();
+  assert.ok(postedConfigs.some(c => c.ble_approach_delay === 3));
+  assert.equal(appChip3.classList.contains('active'), true);
 
   // Switch active_device_role to backup -> header name, role pill, and Stage 1 diagnostic reflect backup takeover
   bleState.ble.active_device_role = 'backup';
@@ -1438,6 +1492,16 @@ test('Backup BLE device dropdown selects, blocks duplicate primary, unbinds, ret
   assert.equal(h.doc.getElementById('bleSelectedName').textContent, 'Apple Watch');
   assert.equal(h.doc.getElementById('bleActiveRolePill').textContent, '备用设备接管中');
   assert.match(h.doc.getElementById('bleStage1Val').textContent, /备用设备 Apple Watch.*-59 dBm/);
+
+  // Auto backup caused by primary watch charging/locked shows dedicated role badge
+  bleState.ble.session_device_role = 'backup';
+  bleState.ble.manual_backup_override = false;
+  bleState.ble.auto_backup_reason = 'primary_watch_locked';
+  h.win.__lbRefresh();
+  await h.flushMicrotasks();
+  assert.equal(h.doc.getElementById('bleActiveRolePill').textContent, '手表充电/锁表 · 备用接管');
+  delete bleState.ble.auto_backup_reason;
+  delete bleState.ble.session_device_role;
 
   // Reopen backup dropdown and click unbind
   h.doc.getElementById('bleBackupDeviceDropdownBtn').dispatchEvent({ type: 'click' });

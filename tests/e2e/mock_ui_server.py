@@ -531,6 +531,23 @@ class MockLumiBackend:
                         if (self.cfg.ble_enabled and self.cfg.ble_device_uuid)
                         else ("backup" if (self.cfg.ble_enabled and self.cfg.ble_backup_device_uuid) else "none")
                     ),
+                    "session_device_role": (
+                        self.ble.get("session_device_role")
+                        if (self.cfg.ble_enabled and self.cfg.ble_device_uuid and self.cfg.ble_backup_device_uuid and self.ble.get("session_device_role") in ("primary", "backup", "pending"))
+                        else (
+                            "primary"
+                            if (self.cfg.ble_enabled and self.cfg.ble_device_uuid)
+                            else ("backup" if (self.cfg.ble_enabled and self.cfg.ble_backup_device_uuid) else "none")
+                        )
+                    ),
+                    "manual_backup_override": bool(
+                        self.cfg.ble_enabled
+                        and self.cfg.ble_device_uuid
+                        and self.cfg.ble_backup_device_uuid
+                        and self.ble.get("manual_backup_override")
+                    ),
+                    "watch_locked_detected": bool(self.ble.get("watch_locked_detected", False)),
+                    "auto_backup_reason": self.ble.get("auto_backup_reason"),
                     "active_device_uuid": (
                         self.cfg.ble_device_uuid
                         if self.cfg.ble_device_uuid
@@ -555,6 +572,7 @@ class MockLumiBackend:
                     "run_event_script": bool(self.cfg.ble_run_event_script),
                     "unlock_rssi": int(self.cfg.ble_unlock_rssi),
                     "lock_rssi": int(self.cfg.ble_lock_rssi),
+                    "approach_delay": int(getattr(self.cfg, "ble_approach_delay", 1)),
                     "lock_delay": int(self.cfg.ble_lock_delay),
                     "signal_timeout": int(self.cfg.ble_signal_timeout),
                     "scan_min_rssi": int(self.cfg.ble_scan_min_rssi),
@@ -578,7 +596,7 @@ class MockLumiBackend:
             return {
                 "ok": True,
                 "app_name": "Lumi",
-                "version": "1.4.9",
+                "version": "1.5.0",
                 "language": self.cfg.language,
                 "resolved_language": lang,
                 "ui_theme": self.cfg.ui_theme,
@@ -1289,6 +1307,20 @@ class MockLumiBackend:
             self.ble["stage_unlock_result"]["last_auto_lock_at"] = "09:20:00"
             self.ble["stage_unlock_result"]["last_auto_lock_reason"] = "manual"
             return {"ok": True, "state": self.get_state()}
+
+        if act == "ble_set_session_role":
+            role = str(body.get("role") or "auto").strip().lower()
+            if role not in ("auto", "primary", "backup"):
+                return {"ok": False, "error": f"Unknown session device role: {role}"}
+            if not (self.cfg.ble_enabled and self.cfg.ble_device_uuid and self.cfg.ble_backup_device_uuid):
+                return {"ok": False, "error": "Enable dual-device proximity sensing first"}
+            if role == "backup":
+                self.ble["session_device_role"] = "backup"
+                self.ble["manual_backup_override"] = True
+            else:
+                self.ble["session_device_role"] = "primary"
+                self.ble["manual_backup_override"] = False
+            return {"ok": True, "role": role, "state": self.get_state()}
 
         if act == "ble_prompt_password":
             self.ble["has_password"] = True

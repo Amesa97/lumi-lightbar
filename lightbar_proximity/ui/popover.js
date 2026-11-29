@@ -362,6 +362,19 @@
       blePauseBtn.hidden = true;
     }
 
+    var bleRoleBtn = $("moreBleRoleSwitchBtn");
+    if (bleRoleBtn) {
+      if (ble.enabled && ble.device_uuid && ble.backup_device_uuid) {
+        var sessRole = ble.session_device_role || ble.active_device_role || "none";
+        var isBakSess = sessRole === "backup";
+        bleRoleBtn.hidden = false;
+        bleRoleBtn.textContent = isBakSess ? t("pop_more_use_primary") : t("pop_more_use_backup");
+        bleRoleBtn.setAttribute("data-target-role", isBakSess ? "auto" : "backup");
+      } else {
+        bleRoleBtn.hidden = true;
+      }
+    }
+
     var thPref = s.ui_theme || s.theme || "auto";
     var thLabel = thPref === "dark" ? t("theme_dark") : (thPref === "light" ? t("theme_light") : t("theme_auto"));
     $("moreThemeBtn").textContent = t("pop_more_theme", { theme: thLabel });
@@ -967,6 +980,20 @@
       closeMoreMenu(false);
       var curPaused = !!(state && state.ble && state.ble.paused);
       saveConfig({ ble_paused: !curPaused });
+    });
+    $("moreBleRoleSwitchBtn").addEventListener("click", function () {
+      closeMoreMenu(false);
+      var targetRole = this.getAttribute("data-target-role") || "backup";
+      Client.post("/api/action", { action: "ble_set_session_role", role: targetRole })
+        .then(function (r) {
+          if (r && r.state) {
+            state = r.state;
+            render(state);
+          } else {
+            fetchState();
+          }
+        })
+        .catch(function () {});
     });
     $("moreThemeBtn").addEventListener("click", function () {
       var cur = (state && (state.ui_theme || state.theme)) || "auto";
