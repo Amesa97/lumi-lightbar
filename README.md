@@ -10,6 +10,36 @@ Lumi 将 macOS 锁屏/唤醒、**内置蓝牙近场感应与靠近解锁/离开�
 
 ---
 
+## Screenshots / 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="66%">
+      <img src="docs/screenshots/console-desk-light.png" alt="Lumi Desktop Console — Desk (Light)" width="520" /><br />
+      <sub><b>Desktop Console · Desk (桌面)</b> — Primary light, group CT sync, external display DDC &amp; auto lighting</sub>
+    </td>
+    <td align="center" width="34%">
+      <img src="docs/screenshots/popover-light.png" alt="Lumi Menu Bar Popover (Light)" width="215" /><br />
+      <sub><b>Menu Bar Popover (菜单栏小面板)</b> — Quick toggles, AirPods / 2.4G batteries &amp; Focus timer</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/console-focus-dark.png" alt="Lumi Desktop Console — Focus &amp; Break (Dark)" width="440" /><br />
+      <sub><b>Focus &amp; Break · Dark Mode (专注与护眼 · 深色)</b> — Seated timer, gentle light cues &amp; break progress</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/console-proximity-light.png" alt="Lumi Desktop Console — Proximity &amp; Unlock (Light)" width="440" /><br />
+      <sub><b>Bluetooth Proximity (蓝牙感应与解锁)</b> — Primary + backup BLE device &amp; 4-stage unlock readiness</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Key Features / 核心特性
 
 - **QR Onboarding, Explicit Picker & Safe Account Switch / 扫码登录、自选主灯与安全切号**：Download, launch, scan Mijia QR code in the app, and explicitly choose any smart light in your account as your **Primary Light** (`主灯具`)—no blind auto-binding—with safe sign-out and QR account switching that preserves Bluetooth proximity and Focus/Break settings.
