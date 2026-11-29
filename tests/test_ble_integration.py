@@ -1,0 +1,749 @@
+"""针对 Lumi 内置 BLE 近场检测（BLEUnlock 完整体验集成）的自动化单元与集成验证测试。"""
+
+from __future__ import annotations
+
+import json
+import re
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from lightbar_proximity.ble_proximity import BLEProximityManager, NativeBLEBackend, UnavailableBLEBackend
+from lightbar_proximity.config import AppConfig, load_config, validate_config_values
+from lightbar_proximity.engine import ProximityEngine
+from lightbar_proximity.wellness import SeatedPresenceDetector
+
+
+class FakeBLEBackend:
+    """可控确定性的原生 BLE 后端替身（用于覆盖四阶段状态、唤醒、锁屏、解锁复核与失败熔断）。"""
+
+    def __init__(self) -> None:
+        self.available = True
+        self.callback: Optional[Callable[[dict[str, Any]], None]] = None
+        self.configured_payloads: list[dict[str, Any]] = []
+        self.screen_locked: bool = True
+        self.accessibility_trusted: bool = True
+        self.has_pw: bool = True
+        self.submit_rc: int = 0
+        self.submit_calls: int = 0
+        self.lock_calls: list[tuple[bool, bool]] = []
+        self.wake_calls: int = 0
+        self.sleep_calls: int = 0
+        self.pause_media_calls: int = 0
+        self.resume_media_calls: int = 0
+        self.snapshot: dict[str, Any] = {
+            "bluetooth_state": "poweredOn",
+            "bluetooth_auth": "allowedAlways",
+            "bluetooth_authorized": True,
+            "monitoring_enabled": True,
+            "scanning": False,
+            "passive_mode": False,
+            "signal_detected": False,
+            "connection_mode": "disconnected",
+            "raw_rssi": None,
+            "estimated_rssi": None,
+            "presence": False,
+            "has_initial_signal": False,
+            "leaving_countdown": None,
+            "monitored_name": "Test iPhone",
+            "discovered_devices": [],
+            "accessibility_trusted": True,
+            "has_password": True,
+            "media_remote_available": True,
+        }
+
+    def register_callback(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        self.callback = fn
+
+    def configure(self, cfg_dict: dict[str, Any]) -> None:
+        self.configured_payloads.append(cfg_dict)
+
+    def start_scan(self) -> None:
+        self.snapshot["scanning"] = True
+
+    def stop_scan(self) -> None:
+        self.snapshot["scanning"] = False
+
+    def get_snapshot(self) -> dict[str, Any]:
+        snap = dict(self.snapshot)
+        snap["accessibility_trusted"] = self.accessibility_trusted
+        snap["has_password"] = self.has_pw
+        return snap
+
+    def wake_display(self) -> None:
+        self.wake_calls += 1
+
+    def sleep_display(self) -> None:
+        self.sleep_calls += 1
+
+    def lock_screen(self, use_screensaver: bool = False, sleep_display: bool = False) -> bool:
+        self.lock_calls.append((use_screensaver, sleep_display))
+        self.screen_locked = True
+        return True
+
+    def is_screen_locked(self) -> bool:
+        return self.screen_locked
+
+    def check_accessibility(self, prompt: bool = False) -> bool:
+        return self.accessibility_trusted
+
+    def has_password(self) -> bool:
+        return self.has_pw
+
+    def clear_password(self) -> bool:
+        self.has_pw = False
+        return True
+
+    def prompt_password(self, lang: str = "zh") -> None:
+        return
+
+    def submit_unlock_keystrokes(self, dismiss_screensaver: bool = False) -> int:
+        self.submit_calls += 1
+        return self.submit_rc
+
+    def pause_media_if_playing(self) -> None:
+        self.pause_media_calls += 1
+
+    def resume_media_if_paused(self) -> None:
+        self.resume_media_calls += 1
+
+    def shutdown(self) -> None:
+        return
+
+    def emit(self, payload: dict[str, Any]) -> None:
+        if self.callback is not None:
+            self.callback(payload)
+
+
+class BLEIntegrationTests(unittest.TestCase):
+    def _make_cfg(self, **overrides: Any) -> AppConfig:
+        base = AppConfig(
+            did="12345678",
+            device_name="Desk Bar",
+            model="xiaomi.light.bar2",
+            ble_enabled=True,
+            ble_paused=False,
+            ble_device_uuid="00000000-1111-2222-3333-444444444444",
+            ble_device_name="Test iPhone",
+            ble_light_sync_enabled=True,
+            ble_wake_on_proximity=True,
+            ble_auto_lock_enabled=True,
+            ble_auto_unlock_enabled=True,
+            ble_unlock_rssi=-55,
+            ble_lock_rssi=-75,
+            ble_lock_delay=5,
+            ble_signal_timeout=60,
+            ble_pause_now_playing=True,
+        )
+        for k, v in overrides.items():
+            setattr(base, k, v)
+        return base
+
+    def test_missing_signal_is_unknown_not_away(self) -> None:
+        cfg = self._make_cfg()
+        fake = FakeBLEBackend()
+        mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+        try:
+            self.assertEqual(mgr.get_status()["stage_presence"]["status"], "awaiting_signal")
+            fake.snapshot.update(signal_detected=True, raw_rssi=-85, estimated_rssi=-85)
+            self.assertEqual(mgr.get_status()["stage_presence"]["status"], "away")
+            fake.snapshot.update(signal_detected=False, bluetooth_state="poweredOff")
+            self.assertEqual(mgr.get_status()["stage_presence"]["status"], "awaiting_signal")
+        finally:
+            mgr.shutdown()
+
+    def test_scan_reports_missing_native_backend(self) -> None:
+        mgr = BLEProximityManager(self._make_cfg, lambda *_: None, backend=UnavailableBLEBackend())
+        try:
+            self.assertFalse(mgr.start_device_scan()["ok"])
+        finally:
+            mgr.shutdown()
+
+    def test_pause_disable_and_device_change_cancel_pending_actions(self) -> None:
+        for change in ({"ble_paused": True}, {"ble_enabled": False},
+                       {"ble_device_uuid": "11111111-1111-2222-3333-444444444444"}):
+            with self.subTest(change=change):
+                cfg = self._make_cfg()
+                fake = FakeBLEBackend()
+                fake.snapshot.update(signal_detected=True, presence=True)
+                mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+                mgr.UNLOCK_DELAY_SECONDS = 60
+                try:
+                    mgr.apply_config()
+                    mgr._schedule_try_unlock_if_eligible()
+                    unlock_timer = mgr._unlock_delay_timer
+                    self.assertIsNotNone(unlock_timer)
+                    mgr.display_asleep = True
+                    mgr._start_wake_display_with_retries()
+                    wake_timer = mgr._wake_retry_timer
+                    self.assertIsNotNone(wake_timer)
+                    for key, value in change.items():
+                        setattr(cfg, key, value)
+                    mgr.apply_config()
+                    self.assertTrue(unlock_timer.finished.is_set())
+                    self.assertTrue(wake_timer.finished.is_set())
+                    # A callback already queued when cancel() ran must also be harmless.
+                    wake_timer.function()
+                    mgr.display_asleep = False
+                    unlock_timer.function(*unlock_timer.args)
+                    self.assertEqual(fake.wake_calls, 1)
+                    self.assertEqual(fake.submit_calls, 0)
+                finally:
+                    mgr.shutdown()
+
+    def test_wake_retry_rechecks_current_signal_and_feature(self) -> None:
+        for change in ("signal_lost", "wake_disabled"):
+            with self.subTest(change=change):
+                cfg = self._make_cfg()
+                fake = FakeBLEBackend()
+                fake.snapshot.update(signal_detected=True, presence=True)
+                mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+                try:
+                    mgr.display_asleep = True
+                    mgr._start_wake_display_with_retries()
+                    timer = mgr._wake_retry_timer
+                    timer.cancel()
+                    if change == "signal_lost":
+                        fake.snapshot["signal_detected"] = False
+                    else:
+                        cfg.ble_wake_on_proximity = False
+                    timer.function()
+                    self.assertEqual(fake.wake_calls, 1)
+                finally:
+                    mgr.shutdown()
+
+    def test_interrupted_unlock_verification_does_not_stick_or_retry(self) -> None:
+        for interrupt in ("display_sleep", "system_sleep", "presence_lost", "pause"):
+            with self.subTest(interrupt=interrupt):
+                cfg = self._make_cfg()
+                fake = FakeBLEBackend()
+                fake.snapshot.update(signal_detected=True, presence=True)
+                mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+                mgr.VERIFY_UNLOCK_TIMEOUT = 60
+                try:
+                    mgr.apply_config()
+                    mgr._execute_unlock_attempt()
+                    self.assertEqual(mgr.unlock_exec_status, "verifying")
+                    if interrupt == "display_sleep":
+                        mgr.on_display_sleep()
+                    elif interrupt == "system_sleep":
+                        mgr.on_system_sleep()
+                    elif interrupt == "presence_lost":
+                        mgr._handle_presence_transition(False, "lost", None)
+                    else:
+                        cfg.ble_paused = True
+                        mgr.apply_config()
+                    self.assertEqual(mgr.unlock_exec_status, "failed")
+                    self.assertTrue(mgr.unlock_attempt_failed)
+                    self.assertIsNone(mgr._verify_timer)
+                    mgr._verify_unlock_outcome()
+                    self.assertEqual(mgr.unlock_exec_status, "failed")
+                    self.assertEqual(fake.submit_calls, 1)
+                finally:
+                    mgr.shutdown()
+
+    def test_verified_unlock_and_os_notification_only_emit_once(self) -> None:
+        cfg = self._make_cfg()
+        fake = FakeBLEBackend()
+        fake.snapshot.update(signal_detected=True, presence=True, estimated_rssi=-48)
+        events = []
+        mgr = BLEProximityManager(lambda: cfg, lambda ev, _: events.append(ev), backend=fake)
+        mgr.VERIFY_UNLOCK_TIMEOUT = 60
+        try:
+            mgr._execute_unlock_attempt()
+            mgr._verify_timer.cancel()
+            fake.screen_locked = False
+            mgr._verify_unlock_outcome()
+            mgr.on_screen_unlocked()
+            self.assertEqual(events, ["ble_unlocked"])
+            self.assertEqual(fake.resume_media_calls, 1)
+            self.assertEqual(mgr.unlock_exec_status, "verified_unlocked")
+            # A later genuine lock/unlock cycle must still be handled.
+            fake.screen_locked = True
+            mgr.on_screen_locked()
+            fake.screen_locked = False
+            mgr.on_screen_unlocked()
+            self.assertEqual(events, ["ble_unlocked", "ble_intruded"])
+        finally:
+            mgr.shutdown()
+
+    def test_unlock_notification_during_submission_is_not_overwritten(self) -> None:
+        cfg = self._make_cfg()
+        fake = FakeBLEBackend()
+        fake.snapshot.update(signal_detected=True, presence=True)
+        events = []
+        mgr = BLEProximityManager(lambda: cfg, lambda ev, _: events.append(ev), backend=fake)
+        def submit(dismiss_screensaver=False):
+            fake.screen_locked = False
+            mgr.on_screen_unlocked()
+            return 0
+        fake.submit_unlock_keystrokes = submit
+        try:
+            mgr._execute_unlock_attempt()
+            self.assertEqual(mgr.unlock_exec_status, "verified_unlocked")
+            self.assertEqual(events, ["ble_unlocked"])
+            self.assertIsNone(mgr._verify_timer)
+        finally:
+            mgr.shutdown()
+
+    def test_unlock_notification_is_checked_against_system_state(self) -> None:
+        fake = FakeBLEBackend()
+        events = []
+        mgr = BLEProximityManager(self._make_cfg, lambda ev, _: events.append(ev), backend=fake)
+        try:
+            mgr.on_screen_unlocked()
+            self.assertEqual(events, [])
+            self.assertEqual(mgr.unlock_exec_status, "idle")
+        finally:
+            mgr.shutdown()
+
+    def test_native_dylib_and_license_exist_and_load(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        license_path = root / "ThirdPartyLicenses" / "BLEUnlock" / "LICENSE"
+        self.assertTrue(license_path.is_file())
+        license_text = license_path.read_text(encoding="utf-8")
+        self.assertIn("Takeshi Sone", license_text)
+        self.assertIn("MIT License", license_text)
+
+        backend = NativeBLEBackend()
+        try:
+            self.assertTrue(backend.available)
+            snap = backend.get_snapshot()
+            self.assertIn("bluetooth_state", snap)
+            self.assertIn("discovered_devices", snap)
+            self.assertIsInstance(backend.is_screen_locked(), bool)
+        finally:
+            backend.shutdown()
+
+    def test_four_stages_strictly_separated_and_no_false_unlock_claim(self) -> None:
+        cfg = self._make_cfg()
+        fake = FakeBLEBackend()
+        events: list[tuple[str, Optional[int]]] = []
+        mgr = BLEProximityManager(lambda: cfg, lambda ev, r: events.append((ev, r)), backend=fake)
+        mgr.UNLOCK_DELAY_SECONDS = 0.02
+        mgr.VERIFY_UNLOCK_TIMEOUT = 0.05
+        try:
+            # 情形 A：蓝牙信号已检测到 (-72 dBm)，但尚未达到解锁距离 (-55 dBm) -> 仅阶段 1 为真
+            fake.snapshot.update({
+                "signal_detected": True,
+                "connection_mode": "active",
+                "estimated_rssi": -72,
+                "raw_rssi": -72,
+                "presence": False,
+                "has_initial_signal": True,
+            })
+            st = mgr.get_status(screen_locked=True)
+            self.assertTrue(st["stage_signal"]["detected"])
+            self.assertFalse(st["stage_presence"]["nearby"])
+            self.assertFalse(st["stage_unlock_ready"]["ready"])
+            self.assertFalse(st["stage_unlock_result"]["verified_unlocked"])
+
+            # 情形 B：人已在附近 (-48 dBm)，但缺少钥匙串密码 -> 阶段 1 & 2 为真，阶段 3 显式阻止，阶段 4 为待机
+            fake.has_pw = False
+            fake.snapshot.update({"estimated_rssi": -48, "raw_rssi": -48, "presence": True})
+            st_no_pw = mgr.get_status(screen_locked=True)
+            self.assertTrue(st_no_pw["stage_signal"]["detected"])
+            self.assertTrue(st_no_pw["stage_presence"]["nearby"])
+            self.assertFalse(st_no_pw["stage_unlock_ready"]["ready"])
+            self.assertEqual(st_no_pw["stage_unlock_ready"]["status"], "password_missing")
+            self.assertFalse(st_no_pw["stage_unlock_result"]["verified_unlocked"])
+
+            # 情形 C：密码与权限齐全，但发送密码按键后屏幕仍处于锁屏（如密码错误或策略拦截）
+            # 必须判定为 failed 且停止自动循环重试，绝不谎报解锁成功！
+            fake.has_pw = True
+            fake.screen_locked = True
+            fake.emit({"type": "presence_changed", "presence": True, "reason": "close", "rssi": -48})
+            time.sleep(0.12)
+            self.assertEqual(fake.submit_calls, 1)
+            st_failed = mgr.get_status(screen_locked=True)
+            self.assertEqual(st_failed["stage_unlock_result"]["status"], "failed")
+            self.assertFalse(st_failed["stage_unlock_result"]["verified_unlocked"])
+            self.assertTrue(mgr.unlock_attempt_failed)
+
+            # 再次收到信号波动绝不无限重试按键
+            mgr._schedule_try_unlock_if_eligible()
+            time.sleep(0.05)
+            self.assertEqual(fake.submit_calls, 1)
+
+            # 情形 D：用户更新密码后恢复资格，系统解锁通知到达后才进入 verified_unlocked
+            fake.emit({"type": "password_updated", "saved": True})
+            self.assertFalse(mgr.unlock_attempt_failed)
+            mgr._schedule_try_unlock_if_eligible()
+            time.sleep(0.03)
+            self.assertEqual(fake.submit_calls, 2)
+            fake.screen_locked = False
+            mgr.on_screen_unlocked()
+            st_ok = mgr.get_status(screen_locked=False)
+            self.assertTrue(st_ok["stage_unlock_result"]["verified_unlocked"])
+            self.assertEqual(st_ok["stage_unlock_result"]["status"], "verified_unlocked")
+            self.assertEqual(fake.resume_media_calls, 1)
+            self.assertIn(("ble_unlocked", -48), events)
+        finally:
+            mgr.shutdown()
+
+    def test_shared_proximity_independent_switches_and_lighting_guards(self) -> None:
+        # 1) 只开启桌面灯光联动，关闭电脑自动锁屏与自动解锁
+        cfg = self._make_cfg(ble_auto_unlock_enabled=False, ble_auto_lock_enabled=False)
+        fake = FakeBLEBackend()
+        fake.screen_locked = False
+        light_events: list[tuple[str, Optional[int]]] = []
+        mgr = BLEProximityManager(lambda: cfg, lambda ev, r: light_events.append((ev, r)), backend=fake)
+        try:
+            fake.snapshot.update({"signal_detected": True, "presence": True, "estimated_rssi": -50})
+            fake.emit({"type": "presence_changed", "presence": True, "reason": "close", "rssi": -50})
+            self.assertEqual(light_events, [("ble_close", -50)])
+            self.assertEqual(fake.submit_calls, 0)
+
+            fake.snapshot.update({"presence": False, "estimated_rssi": -82})
+            fake.emit({"type": "presence_changed", "presence": False, "reason": "away", "rssi": -82})
+            self.assertEqual(light_events[-1], ("ble_away", -82))
+            self.assertEqual(fake.lock_calls, [])
+        finally:
+            mgr.shutdown()
+
+        # 2) 白天环境光充足 (240 lx >= 100 lx)：跳过开灯，但丝毫不阻止电脑近场唤醒与自动解锁
+        cfg2 = self._make_cfg(ble_auto_unlock_enabled=True, ble_light_sync_enabled=True)
+        fake2 = FakeBLEBackend()
+        fake2.screen_locked = True
+        engine = ProximityEngine(
+            auto_enabled=True,
+            als_gate_enabled=True,
+            bright_lux_threshold=100.0,
+            block_remote_unlock=True,
+        )
+        lamp_decisions: list[Optional[bool]] = []
+
+        def on_ble_light(ev: str, rssi: Optional[int]) -> None:
+            dec = engine.handle_event(
+                event=ev,
+                rssi=rssi,
+                current_screen_locked=fake2.screen_locked,
+                ambient_lux=240.0,
+                remote_active=False,
+            )
+            lamp_decisions.append(dec)
+
+        mgr2 = BLEProximityManager(lambda: cfg2, on_ble_light, backend=fake2)
+        mgr2.UNLOCK_DELAY_SECONDS = 0.02
+        mgr2.VERIFY_UNLOCK_TIMEOUT = 0.2
+        try:
+            mgr2.on_display_sleep()
+            fake2.snapshot.update({"signal_detected": True, "presence": True, "estimated_rssi": -49})
+            fake2.emit({"type": "presence_changed", "presence": True, "reason": "close", "rssi": -49})
+            # 屏幕被唤醒
+            self.assertGreaterEqual(fake2.wake_calls, 1)
+            # 白天光线充足：挂灯决策为 None（不开灯）
+            self.assertEqual(lamp_decisions, [None])
+            # 显示器唤醒通知到达后，电脑正常提交解锁并在系统确认后完成解锁
+            mgr2.on_display_wake()
+            time.sleep(0.05)
+            self.assertEqual(fake2.submit_calls, 1)
+            fake2.screen_locked = False
+            mgr2.on_screen_unlocked()
+            self.assertEqual(mgr2.unlock_exec_status, "verified_unlocked")
+            # 解锁后的照明联动同样受白天环境光门控跳过
+            self.assertEqual(lamp_decisions[-1], None)
+        finally:
+            mgr2.shutdown()
+
+    def test_manual_lock_now_and_pause(self) -> None:
+        cfg = self._make_cfg()
+        fake = FakeBLEBackend()
+        fake.screen_locked = False
+        fake.snapshot.update({"signal_detected": True, "presence": True, "estimated_rssi": -46})
+        events: list[str] = []
+        mgr = BLEProximityManager(lambda: cfg, lambda ev, _r: events.append(ev), backend=fake)
+        mgr.UNLOCK_DELAY_SECONDS = 0.02
+        try:
+            # 1) 用户点击“立即锁屏” -> 锁定屏幕并进入 manualLock 保护，人在桌前不会立刻自动重解锁
+            res = mgr.lock_screen_now()
+            self.assertTrue(res["ok"])
+            self.assertTrue(fake.screen_locked)
+            self.assertTrue(mgr.manual_lock)
+            self.assertEqual(fake.pause_media_calls, 1)
+            mgr._schedule_try_unlock_if_eligible()
+            time.sleep(0.05)
+            self.assertEqual(fake.submit_calls, 0)
+            st = mgr.get_status(screen_locked=True)
+            self.assertEqual(st["stage_unlock_ready"]["status"], "manual_lock")
+
+            # 2) 用户离开范围后复位 manualLock
+            fake.snapshot.update({"presence": False, "estimated_rssi": -85})
+            fake.emit({"type": "presence_changed", "presence": False, "reason": "away", "rssi": -85})
+            self.assertFalse(mgr.manual_lock)
+
+            # 3) 暂停开关开启时：不触发唤醒、不触发灯光、不触发解锁
+            cfg.ble_paused = True
+            events.clear()
+            fake.snapshot.update({"presence": True, "estimated_rssi": -46})
+            fake.emit({"type": "presence_changed", "presence": True, "reason": "close", "rssi": -46})
+            time.sleep(0.04)
+            self.assertEqual(events, [])
+            self.assertEqual(fake.submit_calls, 0)
+        finally:
+            mgr.shutdown()
+
+    def test_apple_model_translation_and_standalone_dropdown_ui(self) -> None:
+        # 1) 验证原生 Swift UTType + 机型表将 "Apple Inc. Watch8,3" 正确翻译为友好名称（如 Apple Watch Series 12）
+        backend = NativeBLEBackend()
+        try:
+            backend.configure({
+                "enabled": False,
+                "device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC2",
+                "device_name": "Apple Inc. Watch8,3",
+            })
+            time.sleep(0.05)
+            snap = backend.get_snapshot()
+            translated = snap.get("monitored_name") or ""
+            self.assertTrue(translated.startswith("Apple Watch"), f"unexpected name: {translated}")
+            self.assertNotIn("Apple Inc.", translated)
+            self.assertNotIn("Watch8,3", translated)
+        finally:
+            backend.shutdown()
+
+        # 2) 验证阈值校验（锁定阈值不能高于解锁阈值）及默认不开启自动解锁
+        default_cfg = AppConfig()
+        self.assertFalse(default_cfg.ble_auto_unlock_enabled)
+        with self.assertRaises(ValueError):
+            validate_config_values({"ble_unlock_rssi": -65, "ble_lock_rssi": -50})
+
+        # 3) 验证 UI 完全移除 BLEUnlock 字样，并包含解锁蓝牙设备下拉菜单 #bleDeviceSelect
+        ui_dir = Path(__file__).resolve().parent.parent / "lightbar_proximity" / "ui"
+        index_html = (ui_dir / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="bleDeviceSelect"', index_html)
+        for p in ui_dir.glob("*"):
+            if p.suffix in (".html", ".js", ".css"):
+                content = p.read_text(encoding="utf-8")
+                # 排除 camelCase 控件 ID bleUnlockRssiRange / bleUnlockRssiLabel 后不应出现任何 BLEUnlock 字样
+                scrubbed = re.sub(r"bleUnlockRssi(Range|Label)", "", content)
+                self.assertIsNone(
+                    re.search(r"bleunlock", scrubbed, re.IGNORECASE),
+                    f"Found BLEUnlock reference in {p.name}",
+                )
+
+    def test_permissions_insufficient_and_sleep_wake_and_auto_lock_leave(self) -> None:
+        cfg = self._make_cfg()
+        fake = FakeBLEBackend()
+        fake.screen_locked = True
+        fake.snapshot.update({"signal_detected": True, "presence": True, "estimated_rssi": -47})
+        events: list[tuple[str, Optional[int]]] = []
+        mgr = BLEProximityManager(lambda: cfg, lambda ev, r: events.append((ev, r)), backend=fake)
+        mgr.UNLOCK_DELAY_SECONDS = 0.02
+        mgr.WAKE_RECOVERY_DELAY = 0.02
+        try:
+            # 1) 辅助功能权限未授权：阶段 3 显示 accessibility_missing，绝不发送按键
+            fake.accessibility_trusted = False
+            st_no_ax = mgr.get_status(screen_locked=True)
+            self.assertFalse(st_no_ax["stage_unlock_ready"]["ready"])
+            self.assertEqual(st_no_ax["stage_unlock_ready"]["status"], "accessibility_missing")
+            mgr._schedule_try_unlock_if_eligible()
+            time.sleep(0.04)
+            self.assertEqual(fake.submit_calls, 0)
+
+            # 2) 蓝牙开关关闭：阶段 3 显示 bluetooth_off，阶段 1 信号未检测
+            fake.accessibility_trusted = True
+            fake.snapshot["bluetooth_state"] = "poweredOff"
+            fake.snapshot["signal_detected"] = False
+            st_bt_off = mgr.get_status(screen_locked=True)
+            self.assertFalse(st_bt_off["stage_signal"]["detected"])
+            self.assertEqual(st_bt_off["stage_unlock_ready"]["status"], "bluetooth_off")
+
+            # 3) 恢复蓝牙并解锁进入桌面后：离开范围 / 超时断连自动锁屏并暂停媒体
+            fake.snapshot["bluetooth_state"] = "poweredOn"
+            fake.snapshot["signal_detected"] = True
+            fake.screen_locked = False
+            fake.snapshot["presence"] = False
+            fake.emit({"type": "presence_changed", "presence": False, "reason": "lost", "rssi": None})
+            self.assertTrue(fake.screen_locked)
+            self.assertEqual(fake.lock_calls, [(False, False)])
+            self.assertEqual(fake.pause_media_calls, 1)
+            self.assertEqual(events[-1], ("ble_lost", None))
+
+            # 4) 系统睡眠与唤醒恢复：唤醒后重新下发蓝牙配置并恢复近场尝试资格
+            mgr.on_system_sleep()
+            cfg_count_before = len(fake.configured_payloads)
+            fake.snapshot["presence"] = True
+            mgr.on_system_wake()
+            time.sleep(0.05)
+            self.assertGreater(len(fake.configured_payloads), cfg_count_before)
+        finally:
+            mgr.shutdown()
+
+    def test_ui_logo_cloud_error_and_apple_model_suffix_cleanup(self) -> None:
+        from lightbar_proximity.controller import MijiaLightController
+        from lightbar_proximity.menubar import _DASHBOARD_DRAG_HEIGHT
+
+        self.assertEqual(_DASHBOARD_DRAG_HEIGHT, 42.0)
+
+        ui_dir = Path(__file__).resolve().parent.parent / "lightbar_proximity" / "ui"
+        index_html = (ui_dir / "index.html").read_text(encoding="utf-8")
+        popover_html = (ui_dir / "popover.html").read_text(encoding="utf-8")
+        self.assertIn('class="lumi-halo-mark"', index_html)
+        self.assertIn('class="lumi-halo-mark"', popover_html)
+        self.assertNotIn('class="brand-icon"', index_html)
+        self.assertNotIn('class="app-badge"', popover_html)
+
+        msg = MijiaLightController._format_cloud_error_response(
+            [{"did": "123456", "siid": 2, "piid": 1, "code": -704042011}]
+        )
+        self.assertTrue(MijiaLightController._is_cloud_offline_error(msg))
+        self.assertNotIn("did", msg)
+
+        backend = NativeBLEBackend()
+        try:
+            backend.configure({
+                "enabled": False,
+                "device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC3",
+                "device_name": "Apple Inc. iPad7,3",
+            })
+            time.sleep(0.05)
+            ipad_name = backend.get_snapshot().get("monitored_name") or ""
+            self.assertIn("iPad", ipad_name)
+            self.assertNotIn("Model A", ipad_name)
+        finally:
+            backend.shutdown()
+
+    def test_backup_device_fallback_unlock_and_away_lock(self) -> None:
+        cfg = self._make_cfg(
+            ble_device_uuid="00000000-1111-2222-3333-444444444444",
+            ble_device_name="Primary Phone",
+            ble_backup_device_uuid="55555555-6666-7777-8888-999999999999",
+            ble_backup_device_name="Backup Watch",
+        )
+        fake = FakeBLEBackend()
+        events: list[str] = []
+        mgr = BLEProximityManager(lambda: cfg, lambda ev, _r: events.append(ev), backend=fake)
+        mgr.UNLOCK_DELAY_SECONDS = 0.02
+        mgr.VERIFY_UNLOCK_TIMEOUT = 0.2
+        try:
+            mgr.apply_config()
+            self.assertEqual(
+                fake.configured_payloads[-1]["backup_device_uuid"],
+                "55555555-6666-7777-8888-999999999999",
+            )
+            fake.snapshot.update({
+                "signal_detected": True,
+                "presence": True,
+                "raw_rssi": -51,
+                "estimated_rssi": -51,
+                "active_device_role": "backup",
+                "active_device_uuid": "55555555-6666-7777-8888-999999999999",
+                "active_device_name": "Backup Watch",
+                "backup_name": "Backup Watch",
+            })
+            st = mgr.get_status(screen_locked=True)
+            self.assertEqual(st["active_device_role"], "backup")
+            self.assertEqual(st["active_device_name"], "Backup Watch")
+            self.assertEqual(st["backup_device_uuid"], "55555555-6666-7777-8888-999999999999")
+            self.assertTrue(st["stage_signal"]["detected"])
+            self.assertEqual(st["stage_signal"]["active_role"], "backup")
+
+            mgr.on_display_sleep()
+            fake.emit({"type": "presence_changed", "presence": True, "reason": "close", "rssi": -51})
+            self.assertGreaterEqual(fake.wake_calls, 1)
+            self.assertIn("ble_close", events)
+            mgr.on_display_wake()
+            time.sleep(0.05)
+            self.assertEqual(fake.submit_calls, 1)
+            fake.screen_locked = False
+            mgr.on_screen_unlocked()
+            self.assertEqual(mgr.unlock_exec_status, "verified_unlocked")
+            self.assertIn("ble_unlocked", events)
+
+            fake.snapshot.update({"signal_detected": False, "presence": False, "active_device_role": "none"})
+            fake.emit({"type": "presence_changed", "presence": False, "reason": "lost", "rssi": None})
+            self.assertTrue(fake.screen_locked)
+            self.assertIn("ble_lost", events)
+        finally:
+            mgr.shutdown()
+
+    def test_backup_only_device_config_dedup_and_timer_cancel(self) -> None:
+        cfg = self._make_cfg(
+            ble_device_uuid=None,
+            ble_device_name=None,
+            ble_backup_device_uuid="55555555-6666-7777-8888-999999999999",
+            ble_backup_device_name="Backup Only Watch",
+        )
+        self.assertTrue(cfg.has_ble_device())
+        fake = FakeBLEBackend()
+        mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+        mgr.UNLOCK_DELAY_SECONDS = 60
+        try:
+            mgr.apply_config()
+            self.assertTrue(fake.configured_payloads[-1]["enabled"])
+            st = mgr.get_status(screen_locked=True)
+            self.assertEqual(st["stage_signal"]["status"], "searching")
+
+            fake.snapshot.update({"signal_detected": True, "presence": True, "estimated_rssi": -49})
+            mgr._schedule_try_unlock_if_eligible()
+            self.assertIsNotNone(mgr._unlock_delay_timer)
+            cfg.ble_backup_device_uuid = "66666666-7777-8888-9999-000000000000"
+            mgr.apply_config()
+            self.assertTrue(mgr._unlock_delay_timer is None or mgr._unlock_delay_timer.finished.is_set())
+        finally:
+            mgr.shutdown()
+
+        seated = SeatedPresenceDetector().evaluate(cfg, ble_nearby=True, ble_operational=True)
+        self.assertTrue(seated.seated)
+        self.assertEqual(seated.reason, "seated_ble")
+
+        with self.assertRaises(ValueError):
+            validate_config_values({
+                "ble_device_uuid": "aaaa-1111",
+                "ble_backup_device_uuid": "AAAA-1111",
+            })
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "config.json"
+            cfg_path.write_text(
+                json.dumps({
+                    "ble_device_uuid": "11111111-2222-3333-4444-555555555555",
+                    "ble_device_name": "Primary",
+                    "ble_backup_device_uuid": "11111111-2222-3333-4444-555555555555",
+                    "ble_backup_device_name": "Duplicate",
+                }),
+                encoding="utf-8",
+            )
+            loaded = load_config(cfg_path)
+            self.assertEqual(loaded.ble_device_uuid, "11111111-2222-3333-4444-555555555555")
+            self.assertIsNone(loaded.ble_backup_device_uuid)
+            self.assertIsNone(loaded.ble_backup_device_name)
+
+    def test_native_dual_device_configure_and_duplicate_suppression(self) -> None:
+        backend = NativeBLEBackend()
+        try:
+            backend.configure({
+                "enabled": False,
+                "device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC2",
+                "device_name": "Apple Inc. Watch8,3",
+                "backup_device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC3",
+                "backup_device_name": "Apple Inc. iPad7,3",
+            })
+            time.sleep(0.05)
+            snap = backend.get_snapshot()
+            self.assertEqual(snap.get("monitored_uuid"), "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC2")
+            self.assertEqual(snap.get("backup_uuid"), "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC3")
+            self.assertTrue((snap.get("monitored_name") or "").startswith("Apple Watch"))
+            self.assertIn("iPad", snap.get("backup_name") or "")
+            self.assertEqual(snap.get("active_device_role"), "none")
+
+            # Identical primary and backup UUIDs must drop the duplicate backup slot natively.
+            backend.configure({
+                "enabled": False,
+                "device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC2",
+                "device_name": "Watch",
+                "backup_device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC2",
+                "backup_device_name": "Watch",
+            })
+            time.sleep(0.05)
+            snap_dedup = backend.get_snapshot()
+            self.assertEqual(snap_dedup.get("monitored_uuid"), "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC2")
+            self.assertIsNone(snap_dedup.get("backup_uuid"))
+        finally:
+            backend.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

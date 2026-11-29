@@ -1,0 +1,41 @@
+# Byte-compiled / Python packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+.build-venv/
+
+# macOS bundles, archives, and OS metadata
+*.app/
+*.dmg
+*.zip
+.DS_Store
+
+# Local backups and user credentials/state (never commit)
+backups/
+*.bak.*
+config.json
+auth.json
+*.log
+*.sock
+
+# Build / test / linter caches & editor swap files
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Native compiled binaries (rebuilt locally via scripts/build_native.sh)
+lightbar_proximity/_native/*.dylib
+
+# Local review notes
+REVIEW-*.md

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lumi</title>
+  __LIGHTBAR_TOKEN_SCRIPT__
+  <link rel="stylesheet" href="/popover.css?token=__LIGHTBAR_QUERY_TOKEN__">
+</head>
+<body>
+  <div class="pop-root" id="popRoot">
+    <!-- 1. Header: Evolved Lumi Mark + Ambient Lux + Accessible More Menu -->
+    <header class="pop-header">
+      <div class="pop-brand">
+        <svg class="lumi-halo-mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+          <defs>
+            <clipPath id="popBrandClip">
+              <rect x="1" y="1" width="30" height="30" rx="7.6"/>
+            </clipPath>
+            <linearGradient id="popBrandBg" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#2A2441"/>
+              <stop offset="48%" stop-color="#211D33"/>
+              <stop offset="100%" stop-color="#171426"/>
+            </linearGradient>
+            <radialGradient id="popBrandBloom" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#FFC247" stop-opacity="0.54"/>
+              <stop offset="46%" stop-color="#FFA81C" stop-opacity="0.26"/>
+              <stop offset="78%" stop-color="#E88B0A" stop-opacity="0.06"/>
+              <stop offset="100%" stop-color="#E88B0A" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="popBrandCorona" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#FFE38C" stop-opacity="0.58"/>
+              <stop offset="58%" stop-color="#FFB528" stop-opacity="0.18"/>
+              <stop offset="100%" stop-color="#FFB528" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="popBrandOrb" cx="42%" cy="36%" r="64%">
+              <stop offset="0%" stop-color="#FFF5C8"/>
+              <stop offset="55%" stop-color="#FFBA2E"/>
+              <stop offset="100%" stop-color="#E98F0D"/>
+            </radialGradient>
+            <linearGradient id="popBrandStem" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#FFF7E3"/>
+              <stop offset="34%" stop-color="#F7F2E8"/>
+              <stop offset="100%" stop-color="#E3DAC8"/>
+            </linearGradient>
+          </defs>
+          <rect x="1" y="1" width="30" height="30" rx="7.6" fill="url(#popBrandBg)"/>
+          <g clip-path="url(#popBrandClip)">
+            <circle cx="16" cy="10.4" r="12.8" fill="url(#popBrandBloom)"/>
+            <circle cx="16" cy="10.4" r="6.8" fill="url(#popBrandCorona)"/>
+          </g>
+          <circle cx="16" cy="10.4" r="3.45" fill="url(#popBrandOrb)"/>
+          <rect x="11.65" y="15.7" width="8.7" height="10.9" rx="4.35" fill="url(#popBrandStem)"/>
+          <rect x="1.5" y="1.5" width="29" height="29" rx="7.1" fill="none" stroke="var(--brand-mark-rim)" stroke-width="0.9"/>
+        </svg>
+        <span class="pop-brand-title" data-i18n="app_name">Lumi</span>
+      </div>
+
+      <div class="pop-header-right">
+        <div class="pop-lux-pill" id="popLuxPill">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="2.7"/>
+            <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/>
+          </svg>
+          <span id="popLuxVal">—</span>
+        </div>
+
+        <div class="pop-more-wrap" id="popMoreWrap">
+          <button type="button" class="pop-icon-btn" id="popMoreBtn" data-no-busy="true" aria-haspopup="menu" aria-expanded="false" aria-label="更多操作" data-i18n-aria="pop_more_aria">
+            <svg viewBox="0 0 18 18" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <circle cx="4" cy="9" r="1.45"/>
+              <circle cx="9" cy="9" r="1.45"/>
+              <circle cx="14" cy="9" r="1.45"/>
+            </svg>
+          </button>
+
+          <div class="pop-menu" id="popMoreMenu" role="menu" hidden>
+            <button type="button" class="pop-menu-item" role="menuitem" id="moreDashBtn" data-no-busy="true" data-i18n="pop_open_lumi">打开完整面板</button>
+            <button type="button" class="pop-menu-item" role="menuitem" id="moreRulesBtn" data-no-busy="true" data-i18n="pop_more_rules">自动照明参数与规则…</button>
+            <button type="button" class="pop-menu-item" role="menuitem" id="moreBlePauseBtn" data-no-busy="true" hidden></button>
+            <div class="pop-menu-sep"></div>
+            <button type="button" class="pop-menu-item" role="menuitem" id="moreThemeBtn" data-no-busy="true"></button>
+            <button type="button" class="pop-menu-item" role="menuitem" id="moreLangBtn" data-no-busy="true" data-i18n="pop_more_lang">语言：中文 / EN</button>
+            <button type="button" class="pop-menu-item" role="menuitem" id="moreLogBtn" data-no-busy="true" data-i18n="action_open_log">查看日志</button>
+            <div class="pop-menu-sep"></div>
+            <button type="button" class="pop-menu-item danger" role="menuitem" id="moreQuitBtn" data-no-busy="true" data-i18n="action_quit">退出 Lumi</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2. Independent Auto-Lighting Quick Pills (自动开关 / 环境调光 / 昼夜节律) -->
+    <section class="pop-auto-pills" aria-label="Auto Lighting" data-i18n-aria="pop_auto_pills_aria">
+      <button type="button" class="auto-pill-btn" id="popAutoPowerBtn" aria-pressed="false">
+        <span class="pill-dot" aria-hidden="true"></span>
+        <span data-i18n="pop_pill_power">自动开关</span>
+      </button>
+      <button type="button" class="auto-pill-btn" id="popAutoAmbientBtn" aria-pressed="false">
+        <span class="pill-dot" aria-hidden="true"></span>
+        <span data-i18n="pop_pill_ambient">环境调光</span>
+      </button>
+      <button type="button" class="auto-pill-btn" id="popAutoRhythmBtn" aria-pressed="false">
+        <span class="pill-dot" aria-hidden="true"></span>
+        <span data-i18n="pop_pill_rhythm">昼夜节律</span>
+      </button>
+    </section>
+
+    <!-- 3. Contextual Notice (Hidden when normal) -->
+    <div class="pop-banner" id="popBanner" hidden>
+      <div class="pop-banner-left">
+        <span class="pop-banner-dot" id="popBannerDot" aria-hidden="true"></span>
+        <span class="pop-banner-text" id="popBannerText"></span>
+      </div>
+      <button type="button" class="pop-banner-btn" id="popBannerBtn" data-no-busy="true"></button>
+    </div>
+
+    <!-- 4. Primary Light Card -->
+    <section class="pop-card" id="popLampCard">
+      <div class="pop-lamp-head">
+        <div class="pop-lamp-name" id="popLampName" data-i18n="primary_card_default">主灯具</div>
+        <button type="button" class="pop-power-btn" id="popPowerBtn" aria-pressed="false">
+          <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
+            <path d="M9 2.8v5.5"/>
+            <path d="M5.4 4.8a5.6 5.6 0 1 0 7.2 0"/>
+          </svg>
+          <span id="popPowerLabel" data-i18n="power_toggle_off">开灯</span>
+        </button>
+      </div>
+
+      <div class="pop-sliders-wrap" id="popSlidersWrap">
+        <div class="pop-slider-row" id="popBrightBlock">
+          <div class="pop-slider-top">
+            <span data-i18n="brightness">亮度</span>
+            <strong id="popBrightVal">—</strong>
+          </div>
+          <input type="range" class="pop-slider slider-light" id="popBrightSlider" data-no-busy="true" min="1" max="100" value="65">
+        </div>
+
+        <div class="pop-slider-row" id="popCtBlock">
+          <div class="pop-slider-top">
+            <span data-i18n="color_temp">色温</span>
+            <strong id="popCtVal">—</strong>
+          </div>
+          <input type="range" class="pop-slider slider-ct" id="popCtSlider" data-no-busy="true" min="2700" max="6500" step="50" value="4200">
+          <div class="pop-slider-scale">
+            <span id="popCtMin">暖 2700K</span>
+            <span id="popCtMax">冷 6500K</span>
+          </div>
+        </div>
+
+        <div class="pop-scene-row" id="popSceneRow">
+          <button type="button" class="pop-scene-btn" id="popSceneDaily" data-scene="daily" data-i18n="scene_daily">日常</button>
+          <button type="button" class="pop-scene-btn" id="popSceneWork" data-scene="work" data-i18n="scene_work">工作光</button>
+          <button type="button" class="pop-scene-btn" id="popSceneRest" data-scene="rest" data-i18n="scene_rest">放松</button>
+        </div>
+      </div>
+
+      <div class="pop-lamp-foot">
+        <span class="pop-status-note" id="popLampNote">—</span>
+        <div class="pop-group-btns">
+          <button type="button" class="pop-link-btn" id="popSyncStateBtn" hidden data-i18n="sync_now">同步状态</button>
+          <button type="button" class="pop-link-btn" id="popRestoreBtn" hidden data-i18n="restore_auto_btn">恢复自动</button>
+        </div>
+      </div>
+
+      <div class="pop-groups-stack" id="popGroupBar" hidden></div>
+    </section>
+
+    <!-- 4b. Native Wireless Audio & Peripheral Battery Card (Auto-hidden when empty) -->
+    <section class="pop-card pop-wireless-card" id="popWirelessCard" hidden>
+      <div class="pop-wireless-head">
+        <span class="pop-focus-title" data-i18n="pop_wireless_title">无线与电量</span>
+        <div class="pop-group-btns">
+          <button type="button" class="pop-link-btn" id="popWirelessRefreshBtn" data-no-busy="true" data-i18n="pop_wireless_refresh">刷新</button>
+          <button type="button" class="pop-link-btn" id="popWirelessMoreBtn" data-no-busy="true" data-i18n="pop_wireless_manage">详情 ›</button>
+        </div>
+      </div>
+      <div class="pop-wireless-list" id="popWirelessList"></div>
+    </section>
+
+    <!-- 5. Focus Timer (and Active Eye-Rest Strip when resting) -->
+    <section class="pop-card pop-focus-card" id="popFocusCard">
+      <div class="pop-focus-row">
+        <div class="pop-focus-copy">
+          <div class="pop-focus-title-line">
+            <span class="pop-focus-title" data-i18n="pop_focus_timer">专注计时</span>
+            <span class="pop-focus-clock" id="popFocusClock" hidden>25:00</span>
+          </div>
+          <div class="pop-focus-sub" id="popFocusSub">—</div>
+        </div>
+
+        <div class="pop-focus-actions">
+          <div class="pop-dur-chips" id="popFocusDurChips">
+            <button type="button" class="pop-mini-btn active" data-fmin="25">25m</button>
+            <button type="button" class="pop-mini-btn" data-fmin="45">45m</button>
+            <button type="button" class="pop-mini-btn" id="popFocusCustomChip" data-fmin="60" hidden>60m</button>
+          </div>
+          <button type="button" class="pop-start-btn" id="popFocusStartBtn" data-i18n="pop_start">开始</button>
+          <button type="button" class="pop-mini-btn" id="popFocusPauseBtn" hidden data-i18n="pop_focus_pause">暂停</button>
+          <button type="button" class="pop-start-btn" id="popFocusResumeBtn" hidden data-i18n="pop_focus_resume">继续</button>
+          <button type="button" class="pop-mini-btn" id="popFocusStopBtn" hidden data-i18n="pop_focus_stop">结束</button>
+        </div>
+      </div>
+
+      <div class="pop-break-strip" id="popBreakStrip" hidden>
+        <span class="pop-break-text" id="popBreakText"></span>
+        <div class="pop-group-btns">
+          <button type="button" class="pop-mini-btn" id="popBreakSnoozeBtn" data-i18n="pop_break_snooze">推迟 5m</button>
+          <button type="button" class="pop-mini-btn" id="popBreakSkipBtn" data-i18n="pop_break_skip">跳过</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Footer: Open Full Lumi Window -->
+    <footer class="pop-footer">
+      <button type="button" class="pop-open-btn" id="footDashBtn" data-no-busy="true">
+        <span data-i18n="pop_open_lumi">打开完整面板</span>
+        <span class="open-arrow" aria-hidden="true">→</span>
+      </button>
+    </footer>
+
+    <div class="pop-toast" id="popToast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="/i18n.js?token=__LIGHTBAR_QUERY_TOKEN__"></script>
+  <script src="/client.js?token=__LIGHTBAR_QUERY_TOKEN__"></script>
+  <script src="/popover.js?token=__LIGHTBAR_QUERY_TOKEN__"></script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+BLEUnlock (v1.12.2) — Upstream License & Attribution
+====================================================
+
+Upstream Project: https://github.com/ts1/BLEUnlock
+Upstream Version: 1.12.2 (commit c33a132)
+Copyright © 2019-2022 Takeshi Sone.
+
+Lumi integrates and adapts portions of BLEUnlock (`BLE.swift`, `LEDeviceInfo.swift`,
+`appleDeviceNames.swift`, `lowlevel.c`, and proximity/unlock control logic from
+`AppDelegate.swift`) inside `native/lumi_ble/` and `lightbar_proximity/ble_proximity.py`
+to provide single-app Bluetooth LE proximity detection, screen wake, auto-lock, and
+Keychain-backed auto-unlock alongside Lumi's desk lighting automation.
+
+Lumi's modifications include:
+- Exposing an in-process C ABI (`liblumi_ble.dylib`) managed directly by `Lumi.app`
+- Filtering invalid non-negative CoreBluetooth RSSI readings (such as 127 unavailable markers)
+- Read-only parameterized SQLite lookups (`sqlite3_open_v2` + `sqlite3_prepare_v2`) in `LEDeviceInfo.swift`
+- Extended Apple device model dictionary (`appleDeviceNames.swift`)
+- Isolated Keychain storage under `io.github.lumi-lightbar.app` with explicit post-unlock
+  macOS session state verification and memory zeroing of UTF-16 keystroke buffers
+
+--------------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2019-2022 Takeshi Sone
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
