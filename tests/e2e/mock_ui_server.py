@@ -162,6 +162,7 @@ class MockLumiBackend:
             self.raw_lux: float | None = 68.0
             self.ambient_lux: float | None = 65.0
             self.clamshell_closed = False
+            self.return_unlock_required = False
 
             self.external_display_connected = True
             self.external_displays = [{"name": "Studio Display", "channel": "ddc"}]
@@ -596,7 +597,7 @@ class MockLumiBackend:
             return {
                 "ok": True,
                 "app_name": "Lumi",
-                "version": "1.5.0",
+                "version": "1.6.0",
                 "language": self.cfg.language,
                 "resolved_language": lang,
                 "ui_theme": self.cfg.ui_theme,
@@ -646,6 +647,8 @@ class MockLumiBackend:
                 "raw_lux": self.raw_lux,
                 "ambient_lux": self.ambient_lux,
                 "clamshell_closed": bool(self.clamshell_closed),
+                "clamshell_mode_enabled": bool(self.cfg.clamshell_mode_enabled),
+                "return_unlock_required": bool(self.return_unlock_required),
                 "recommended_brightness": self._compute_recommended_brightness(),
                 "recommended_display_brightness": self._compute_recommended_display_brightness(),
                 "external_display_connected": bool(self.external_display_connected),

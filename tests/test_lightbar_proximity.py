@@ -35,7 +35,6 @@ from lightbar_proximity.display_brightness import (
 from lightbar_proximity.engine import ProximityEngine
 from lightbar_proximity.ipc import UnixSocketServer, send_request
 from lightbar_proximity.local_miio import (
-    HELLO_BYTES,
     LocalMiIOClient,
     MiIOProtocolError,
     build_packet,

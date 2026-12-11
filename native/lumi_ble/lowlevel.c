@@ -8,6 +8,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
+#include <Security/Security.h>
 #include <dlfcn.h>
 #include <stdbool.h>
 
@@ -90,4 +91,20 @@ int lumi_media_remote_send_command(int command)
         return 0;
     }
     return g_mr_send_cmd(command, NULL) ? 1 : 0;
+}
+
+int lumi_keychain_get_user_interaction_allowed(int *out_allowed)
+{
+    Boolean allowed = true;
+    OSStatus status = SecKeychainGetUserInteractionAllowed(&allowed);
+    if (out_allowed) {
+        *out_allowed = allowed ? 1 : 0;
+    }
+    return status == errSecSuccess ? 0 : (int)status;
+}
+
+int lumi_keychain_set_user_interaction_allowed(int allowed)
+{
+    OSStatus status = SecKeychainSetUserInteractionAllowed(allowed ? true : false);
+    return status == errSecSuccess ? 0 : (int)status;
 }

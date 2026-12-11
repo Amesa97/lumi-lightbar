@@ -1,3 +1,16 @@
+# Lumi 1.6.0
+
+- **笔记本合盖模式、离网解锁门控与主副灯同步修复**：
+  - 新增 `clamshell_mode_enabled`（合盖模式）开关：便携携带时合盖立刻关灯并锁存 `return_unlock_required`，在重新开盖并完成一次真实解锁、回到主灯所在局域网（`clear_return_unlock_required`）前屏蔽蓝牙靠近、亮屏及暗光自动补开灯；开启合盖模式适配外接屏闭合桌面时允许闭盖继续自动控灯，同时保留离开局域网后的待解锁恢复门控，并在局域网恢复后补关遗留灯态（`pending_away_off`）。
+  - 优化主副灯（挂灯与联动台灯组）局域网并发关灯（`set_power_with_group` 使用线程池并行下发，避免主灯超时阻断副灯熄灭），解锁后调用 `clear_lan_unreachable_backoff()` 强制发起新鲜局域网探测，并新增日间熄灯微光提示独立开关 `cue_daytime_glow_enabled`。
+- **守护进程模块化重构与线程安全加固**：
+  - 将原 `menubar.py` 内 3,790 余行 `run_menubar_daemon` 巨型闭包拆分为职责清晰的 `daemon_state.py`（基于 `threading.RLock` 的 `LockedState` 共享状态容器与原生 PyObjC 引用透传）、`daemon_runtime.py`（`DaemonRuntime` 与防抖 UI 刷新/环境光轮询/色温队列/后台循环）、`daemon_tasks.py`（39 类任务查表分派 `TASK_HANDLERS`）及 `daemon_api.py`（锁快照驱动的 HTTP 与 Unix Socket 接口处理器）。
+- **原生 Keychain 无警告现代化、安全与可观测性增强**：
+  - 将 `LumiBLEBridge.swift` 中已废弃的 `kSecUseAuthenticationUI` 替换为 `LocalAuthentication` 的 `LAContext`（`interactionNotAllowed = true`），并将全局 `SecKeychainSetUserInteractionAllowed` 隔离收敛至 C 桥接辅助函数（`native/lumi_ble/lowlevel.c`），实现 `liblumi_ble.dylib` 零废弃警告编译。
+  - 修复 `ui_server.py` GET/POST 500 异常回退体未经 `redact_ip_text` 脱敏的风险；`ipc.py` 建连前将非 `/tmp` 运行时套接字父目录权限收敛至 `0o700`；消除 `controller.py`、`ipc.py`、`menubar.py` 静默 `except: pass` 吞异常行为，并为 `mijiaAPI` 直连会话代理失效补充 `WARNING` 日志。
+- **工程质量门禁（`ruff` + GitHub Actions macOS CI）**：
+  - 新增 `.github/workflows/ci.yml`（`macos-latest`、Python 3.11 + Node 20 自动运行 `ruff`、原生 `Swift/C` 编译、`unittest` 全量测试及 UI 单测）与 `tests/test_quality_hardening.py` / `tests/test_clamshell_and_sync.py`。
+
 # Lumi 1.5.0
 
 - **双蓝牙设备会话绑定与手表充电/锁表识别**：

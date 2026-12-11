@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import secrets
 import sys
 import threading
@@ -13,6 +14,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
+
+from .config import redact_ip_text
+
+logger = logging.getLogger(__name__)
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 _MAX_BODY_BYTES = 64 * 1024
@@ -197,7 +202,9 @@ class DashboardHTTPServer:
                     try:
                         state_data = parent._state_provider()
                     except Exception as exc:
-                        self._send_json(500, {"ok": False, "error": str(exc)})
+                        logger.exception("本地控制台 GET %s 异常", path)
+                        safe_err = redact_ip_text(str(exc)) or "internal server error"
+                        self._send_json(500, {"ok": False, "error": safe_err})
                         return
                     self._send_json(200, state_data)
 
@@ -256,7 +263,9 @@ class DashboardHTTPServer:
                     try:
                         res = parent._action_callback(route, body)
                     except Exception as exc:
-                        self._send_json(500, {"ok": False, "error": str(exc)})
+                        logger.exception("本地控制台 POST %s 异常", path)
+                        safe_err = redact_ip_text(str(exc)) or "internal server error"
+                        self._send_json(500, {"ok": False, "error": safe_err})
                         return
                     self._send_json(200, res)
 

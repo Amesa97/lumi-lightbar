@@ -2,7 +2,8 @@
 
 **Ambient Desk Lighting & Proximity Automation for macOS**  
 **macOS 桌面智能照明与近场自动化伴侣**  
-`Repository / Package: lumi-lightbar` · `Version: 1.5.0` · `License: GPL-3.0-or-later`
+`Repository / Package: lumi-lightbar` · `Version: 1.6.0` · `License: GPL-3.0-or-later`  
+[![CI](https://github.com/Amesa97/lumi-lightbar/actions/workflows/ci.yml/badge.svg)](https://github.com/Amesa97/lumi-lightbar/actions/workflows/ci.yml)
 
 Lumi integrates macOS wake/unlock events, built-in Bluetooth Low Energy proximity & Mac lock/unlock (adapted from `BLEUnlock` v1.12.2 into a single native module), the built-in Apple Ambient Light Sensor (`AppleSPUALS`), and Xiaomi Smart Home (`mijiaAPI` + local `miIO` LAN) so your monitor light bar, desk lighting group, and Mac work together seamlessly—without installing or running two separate apps. Its bilingual (`中文 / EN`) UI pairs a streamlined **Menu Bar Popover** (with a `⋯` overflow menu and sticky console shortcut), a **5-tab Desktop Console** (`Desk / 桌面`, `Focus / 专注`, `Proximity / 感应`, `Devices / 设备`, `Settings / 设置`), and a **4-state adaptive menu bar icon** (`lit` / `standby` / `paused` / `offline`).
 
@@ -50,7 +51,7 @@ Lumi 将 macOS 锁屏/唤醒、**内置蓝牙近场感应与靠近解锁/离开�
   - **Dual-Service Backlights**: Separately detects RGB/ambient backlight services (such as Yeelight Pro `siid=3`) so you can link them in your Desk Light Group while excluding non-light services like Pomodoro timers.
   - **Not Supported**: 1st-generation Mijia Light Bar (`MJGJD01YL`, pure 2.4GHz RF wireless puck without Wi-Fi/Mijia app connectivity).
 - **Multi-Light-Group Composer & CT Sync / 多灯组自由组合与色温联动**：Create and manage named lighting groups (`light_groups`) combining your **Primary Light** (`include_primary`), secondary desk lamps, backlights, smart plugs, and Xiaomi virtual groups (`mijia.light.group2` with automatic local LAN `sub_dids` fallback), each with an independent `sync_with_primary` toggle (syncing power and primary color temperature across manual adjustments, scenes, and circadian keyframes) and one-click group controls.
-- **Home LAN Safety Anchor & Uptime Diagnostics / 离家防误控与局域网诊断**：With `auto_lan_only` enabled by default, Lumi verifies your primary light is reachable via encrypted LAN RPC before running *any* proximity automation (including cloud-only group members), preventing lights from toggling at home while you open your laptop on the road. Tracks `lan_uptime_seconds` and distinguishes wedged Hello-only devices (`lan_rpc_unresponsive`) from genuinely offline lamps.
+- **Home LAN Safety Anchor, Clamshell Mode & Uptime Diagnostics / 离家防误控、合盖模式与局域网诊断**：With `auto_lan_only` enabled by default, Lumi verifies your primary light is reachable via encrypted LAN RPC before running *any* proximity automation (including parallel LAN group turn-off so synced desk lamps still shut off cleanly), latches `return_unlock_required` after leaving your home LAN until a genuine unlock back on the desk network (`clear_lan_unreachable_backoff`), and offers **Clamshell Mode (`clamshell_mode_enabled`)** to distinguish closed-lid external-display setups from portable travel lid-closing. Tracks `lan_uptime_seconds` and distinguishes wedged Hello-only devices (`lan_rpc_unresponsive`) from genuinely offline lamps.
 - **Ambient Lux Gate, Seated Dim Auto-On & Adaptive Brightness / 环境光门控、在座变暗自动补开与自动调光**：Reads MacBook's `AppleSPUALS` sensor (compensating for the light bar's own glow). Skips auto-on when ambient light is bright (`≥ bright_lux_threshold`), automatically turns lights back on when ambient lux drops below threshold while seated (`evaluate_ambient_auto_on`, respecting manual-off suppression), and adapts brightness linearly in dark conditions (`min_brightness` – `max_brightness`).
 - **External Display Adaptive Brightness / 外接显示器环境光调光**：Smoothly adjusts external monitors (excluding built-in MacBook displays) using raw uncompensated ambient lux via `DisplayServices`, `DDC/CI` (Apple Silicon I2C), or software `CoreGraphics` Gamma fallback with a perceptual square-root curve, pausing safely while clamshell-closed.
 - **Remote Desktop Guard / 远程桌面防误亮**：Suppresses auto-on while `UURemote` (`UU远程`), macOS Screen Sharing, or active remote desktop sessions are detected.
@@ -88,7 +89,7 @@ Lumi 将 macOS 锁屏/唤醒、**内置蓝牙近场感应与靠近解锁/离开�
 
 ### Option 1: Standalone macOS App (`Lumi.app` / DMG)
 
-1. Download `Lumi-1.5.0-arm64.dmg` from Releases (or build locally — see [RELEASE.md](RELEASE.md)).
+1. Download `Lumi-1.6.0-arm64.dmg` from Releases (or build locally — see [RELEASE.md](RELEASE.md)).
 2. Drag **`Lumi.app`** into **`/Applications`**.
    - **Gatekeeper Note / 首次打开提示**：Community release builds use an ad-hoc signature without Apple Developer notarization. If macOS reports that `Lumi.app` cannot be verified or is damaged on first launch, run `xattr -cr /Applications/Lumi.app` in Terminal or click **Open Anyway (`仍要打开`)** under **System Settings → Privacy & Security (`系统设置 → 隐私与安全性`)**.
 3. Open **Lumi** from Applications (appears as the 4-state **`i`** template icon in the top menu bar—`lit`, `standby`, `paused`, or `offline`—with no persistent Dock icon).

@@ -48,4 +48,8 @@ char *lumi_usb_hid_collect_json(void);
 void lumi_usb_hotplug_start(void (*on_change)(void));
 void lumi_usb_hotplug_stop(void);
 
+/* Non-interactive file-keychain interaction toggle (deprecated in Swift, wrapped cleanly in C) */
+int lumi_keychain_get_user_interaction_allowed(int *out_allowed);
+int lumi_keychain_set_user_interaction_allowed(int allowed);
+
 #endif

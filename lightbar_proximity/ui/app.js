@@ -1027,7 +1027,20 @@
       luxValEl.textContent = curLux != null ? Math.round(curLux) + " lx" : "—";
     }
     var clamEl = $("clamshellNote");
-    if (clamEl) clamEl.hidden = !s.clamshell_closed;
+    if (clamEl) {
+      if (s.clamshell_closed) {
+        clamEl.hidden = false;
+        clamEl.textContent = s.clamshell_mode_enabled
+          ? t("clamshell_closed_note")
+          : t("clamshell_closed_blocked_note");
+      } else if (s.return_unlock_required) {
+        clamEl.hidden = false;
+        clamEl.textContent = t("return_unlock_required_note");
+      } else {
+        clamEl.hidden = true;
+        clamEl.textContent = t("clamshell_closed_note");
+      }
+    }
 
     /* 2. Contextual Banner (Strict Priority & Honest Tri-State) */
     var banner = $("statusBanner");
@@ -1416,6 +1429,9 @@
   function renderAutoDrawer(s) {
     var ble = s.ble || {};
     $("lockSleepSwitch").checked = !!s.off_on_lock_sleep;
+    if ($("clamshellModeSwitch")) {
+      $("clamshellModeSwitch").checked = !!s.clamshell_mode_enabled;
+    }
     /* 蓝牙灯光联动只在“感应”页设置一处，这里仅展示状态并提供跳转，避免两个开关控制同一项 */
     var bleLightTag = $("drawerBleLightState");
     var bleLightOn = !!(ble.enabled && ble.light_sync_enabled);
@@ -2924,6 +2940,11 @@
     $("lockSleepSwitch").addEventListener("change", function (e) {
       saveConfig({ off_on_lock_sleep: e.target.checked });
     });
+    if ($("clamshellModeSwitch")) {
+      $("clamshellModeSwitch").addEventListener("change", function (e) {
+        saveConfig({ clamshell_mode_enabled: e.target.checked });
+      });
+    }
     $("alsGateSwitch").addEventListener("change", function (e) {
       saveConfig({ als_gate_enabled: e.target.checked });
     });

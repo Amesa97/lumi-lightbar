@@ -574,4 +574,5 @@ class V142ReliabilityTests(unittest.TestCase):
                 mock_cloud2.assert_not_called()
 
 
-if __name__ == "__main__": unittest.main()
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  macos-verify:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python dependencies and dev linters
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run ruff lint check
+        run: ruff check lightbar_proximity tests scripts
+
+      - name: Build native BLE/Keychain bridge
+        run: bash scripts/build_native.sh
+
+      - name: Run Python unit & integration tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run UI client tests
+        run: node --test tests/test_ui_client.cjs

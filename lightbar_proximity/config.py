@@ -177,6 +177,7 @@ class AppConfig:
     lan_port: int = 54321
     auto_enabled: bool = True
     off_on_lock_sleep: bool = True
+    clamshell_mode_enabled: bool = False
     cooldown_seconds: float = 4.0
     brightness_siid: int = 2
     brightness_piid: int = 2

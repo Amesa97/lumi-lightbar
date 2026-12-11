@@ -1313,6 +1313,17 @@
 
               <div class="rule-row">
                 <div class="rule-copy">
+                  <div class="rule-title" data-i18n="clamshell_mode_title">合盖模式（外接显示器）</div>
+                  <div class="rule-desc" data-i18n="clamshell_mode_desc">默认合盖即关灯且合盖期间不再开灯；开启后合盖接外接屏仍可自动开关灯。离开灯具局域网后均暂停控灯，返回解锁一次后恢复。</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="clamshellModeSwitch">
+                  <span class="switch-ui"></span>
+                </label>
+              </div>
+
+              <div class="rule-row">
+                <div class="rule-copy">
                   <div class="rule-title" data-i18n="ble_arrival_light_title">靠近或离开蓝牙设备时联动灯光</div>
                   <div class="rule-desc" data-i18n="ble_arrival_light_desc">蓝牙感应设备进入或离开范围时自动开关灯</div>
                   <button type="button" class="text-action-btn mt-xs" id="drawerGoBleBtn" data-no-busy="true" data-i18n="guards_ble_entry_btn">前往靠近与解锁</button>

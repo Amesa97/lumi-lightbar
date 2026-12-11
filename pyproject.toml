@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lumi-lightbar"
-version = "1.5.0"
+version = "1.6.0"
 description = "Lumi — macOS ambient smart desk lighting, Bluetooth proximity lock/unlock & wireless peripheral battery hub"
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}
@@ -40,6 +40,9 @@ release = [
     "pyinstaller==6.22.3",
     "pyobjc-framework-ServiceManagement>=10,<14",
 ]
+dev = [
+    "ruff>=0.8.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/Amesa97/lumi-lightbar"
@@ -56,3 +59,11 @@ include = ["lightbar_proximity*"]
 
 [tool.setuptools.package-data]
 lightbar_proximity = ["ui/*.html", "ui/*.css", "ui/*.js", "ui/*.png", "_native/*.dylib"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501", "E402"]

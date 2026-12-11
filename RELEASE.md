@@ -1,3 +1,7 @@
+# Lumi 1.6.0
+
+Adds **Clamshell Mode & Post-Away Unlock Gate** (`clamshell_mode_enabled`, `return_unlock_required`, `pending_away_off`), parallel LAN group turn-off in `set_power_with_group` with immediate unlock LAN probe recovery (`clear_lan_unreachable_backoff`), and the **Daytime Light-Off Glow** toggle (`cue_daytime_glow_enabled`), alongside major architecture and security hardening: modularized daemon runtime (`daemon_state.py`, `daemon_runtime.py`, `daemon_tasks.py`, `daemon_api.py`) backed by `RLock`-guarded `LockedState`, zero-warning native `LAContext` Keychain bridge compilation, IP-redacted HTTP 500 responses & `0o700` Unix socket parent directories, and automated macOS CI (`ruff` + native build + full Python/Node test suites). See [CHANGELOG.md](CHANGELOG.md).
+
 # Lumi 1.5.0
 
 Smart dual-device BLE proximity session binding, Apple Watch Continuity `0x10 0x05` charging/off-wrist detection, 1-click **Switch to Backup / Restore Primary** across Console/Popover/`NSMenu` (`lumi_ble_set_session_role`), configurable anti-walk-by approach dwell (`ble_approach_delay`, `0–30s`, default `1s`), faster adaptive polling (`0.5s` locked/approaching, `2.0s` seated) & awake unlock (`0.2s`), and native CoreBluetooth disconnect/fail-to-connect recovery & Swift exclusivity fixes. See [CHANGELOG.md](CHANGELOG.md).
@@ -60,7 +64,7 @@ Standalone native Bluetooth proximity & Mac lock/unlock (`Proximity & Unlock` / 
 
 ## Quick Setup for Proximity & Unlock
 
-1. Install and launch **`Lumi.app` (`1.5.0`)**.
+1. Install and launch **`Lumi.app` (`1.6.0`)**.
 2. Open Lumi Console → **感应 (`Proximity`)**:
    - Choose your iPhone, Apple Watch, or BLE device directly from the **Select Bluetooth Unlock Device (`选择用于解锁的蓝牙设备`)** dropdown menu (nearby devices are scanned automatically and sorted strongest-signal first).
    - Enable any combination of **Wake Display on Proximity**, **Auto-Unlock Mac When Nearby**, **Auto-Lock Mac When Away**, and **Sync Desk Lighting on Arrival & Leave**.
@@ -111,7 +115,7 @@ python3.11 -m venv .build-venv
 LIGHTBAR_TARGET_ARCH=arm64 LIGHTBAR_BUILD_PYTHON="$PWD/.build-venv/bin/python" bash scripts/package_release.sh
 ```
 
-Output artifact is written to `dist/Lumi-1.5.0-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
+Output artifact is written to `dist/Lumi-1.6.0-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
 
 ### macOS Gatekeeper Note (Unnotarized Community Builds) / 首次打开与 Gatekeeper 说明
 

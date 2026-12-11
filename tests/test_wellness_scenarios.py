@@ -22,7 +22,6 @@ from lightbar_proximity.wellness import (
     FocusStatsStore,
     GentleLightCueCoordinator,
     LumiBreakEngine,
-    LumiFocusEngine,
     LumiRhythmEngine,
     SeatedPresenceDetector,
     WellnessManager,

@@ -24,6 +24,8 @@ class ProximityEngine:
         resume_lock_ttl_seconds: float = 1800.0,
         ambient_dark_confirm_samples: int = 2,
         ambient_dark_confirm_seconds: float = 10.0,
+        clamshell_mode_enabled: bool = False,
+        initial_clamshell_closed: bool = False,
     ) -> None:
         self.auto_enabled = auto_enabled
         self.off_on_lock_sleep = off_on_lock_sleep
@@ -36,6 +38,9 @@ class ProximityEngine:
         self.resume_lock_ttl_seconds = float(resume_lock_ttl_seconds)
         self.ambient_dark_confirm_samples = max(1, int(ambient_dark_confirm_samples))
         self.ambient_dark_confirm_seconds = max(0.0, float(ambient_dark_confirm_seconds))
+        self.clamshell_mode_enabled: bool = bool(clamshell_mode_enabled)
+        self.clamshell_closed: bool = bool(initial_clamshell_closed)
+        self.return_unlock_required: bool = False
         self.display_asleep = False
         self.woke_while_locked = False
         self.last_known_power: Optional[bool] = None
@@ -48,6 +53,20 @@ class ProximityEngine:
         self.last_ambient_lux: Optional[float] = None
         self.last_action_ts: float = -999.0
         self.last_event_summary: str = "等待事件"
+
+    def is_clamshell_blocked(self) -> bool:
+        """非合盖模式下合盖期间，禁止一切自动亮灯与解锁联动。"""
+        return bool(self.clamshell_closed and not self.clamshell_mode_enabled)
+
+    def mark_away_from_lan(self) -> None:
+        """确认离开灯具局域网时锁存“返回并解锁一次后恢复”门控。"""
+        self.return_unlock_required = True
+        self.woke_while_locked = False
+        self.reset_ambient_dark_streak()
+
+    def clear_return_unlock_required(self) -> None:
+        """清除离家/合盖后的待解锁恢复锁存。"""
+        self.return_unlock_required = False
 
     def reset_ambient_dark_streak(self) -> None:
         """重置在座环境变暗的连续确认计数与起始时间。"""
@@ -66,6 +85,8 @@ class ProximityEngine:
             "screen_locked": "屏幕锁定",
             "screen_sleep": "屏幕息屏",
             "system_sleep": "系统休眠",
+            "lid_closed": "笔记本合盖",
+            "lid_opened": "笔记本开盖",
             "ambient_dark": "环境变暗",
             "manual_on": "手动开灯",
             "manual_off": "手动关灯",
@@ -87,6 +108,7 @@ class ProximityEngine:
         pending_power: Optional[bool] = None,
         ble_nearby: bool = False,
         ble_away_confirmed: bool = False,
+        clamshell_closed: Optional[bool] = None,
     ) -> Optional[bool]:
         """根据输入事件决定目标开关动作：True 开灯，False 关灯，None 不动作。
 
@@ -95,6 +117,8 @@ class ProximityEngine:
         ts = time.monotonic() if now is None else now
         if current_screen_locked is not None:
             self.screen_locked = current_screen_locked
+        if clamshell_closed is not None:
+            self.clamshell_closed = bool(clamshell_closed)
         if ambient_lux is not None:
             self.last_ambient_lux = float(ambient_lux)
 
@@ -185,8 +209,29 @@ class ProximityEngine:
                 self._locked_at = ts
             self.woke_while_locked = False
             self.manual_off_suppressed = False
+            if self.is_clamshell_blocked():
+                self.return_unlock_required = True
             self.reset_ambient_dark_streak()
-            desired = False if self.off_on_lock_sleep else None
+            desired = False if (self.off_on_lock_sleep or self.is_clamshell_blocked()) else None
+        elif event == "lid_closed":
+            self.clamshell_closed = True
+            if not self.clamshell_mode_enabled:
+                self.return_unlock_required = True
+                self.woke_while_locked = False
+                self.manual_off_suppressed = False
+                self.reset_ambient_dark_streak()
+                if not self.auto_enabled:
+                    self.last_event_summary = self._format_summary("自动感应已暂停", event, rssi)
+                    return None
+                if self.last_known_power is False and pending_power is not True:
+                    self.last_event_summary = self._format_summary("笔记本已合盖(灯已关)", event, rssi)
+                    return None
+                desired = False
+            else:
+                desired = None
+        elif event == "lid_opened":
+            self.clamshell_closed = False
+            desired = None
         else:
             self.last_event_summary = f"忽略未知事件 · {event}"
             return None
@@ -198,6 +243,17 @@ class ProximityEngine:
         if desired is None:
             self.last_event_summary = self._format_summary("状态更新", event, rssi)
             return None
+
+        if self.is_clamshell_blocked() and desired is True:
+            self.woke_while_locked = False
+            self.last_event_summary = self._format_summary("合盖已禁控(免开灯)", event, rssi)
+            return None
+
+        if self.return_unlock_required and desired is True:
+            if event not in ("screen_unlocked", "ble_unlocked", "ble_intruded") or self.screen_locked:
+                self.woke_while_locked = False
+                self.last_event_summary = self._format_summary("离开后待解锁(免开灯)", event, rssi)
+                return None
 
         if desired is True and self.block_remote_unlock:
             confirmed_at_desk = bool(
@@ -296,6 +352,8 @@ class ProximityEngine:
             or self.screen_locked
             or self.display_asleep
             or system_asleep
+            or self.is_clamshell_blocked()
+            or self.return_unlock_required
             or self.last_known_power is not False
             or self.manual_off_suppressed
             or not seated

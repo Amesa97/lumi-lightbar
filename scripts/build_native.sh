@@ -36,6 +36,7 @@ swiftc -target arm64-apple-macosx12.0 -O \
   -framework Accelerate \
   -framework IOKit \
   -framework Security \
+  -framework LocalAuthentication \
   -framework ApplicationServices \
   -lsqlite3 \
   -Xlinker -install_name -Xlinker "@rpath/liblumi_ble.dylib" \

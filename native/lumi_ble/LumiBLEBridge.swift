@@ -9,6 +9,7 @@ import ApplicationServices
 import Cocoa
 import CoreBluetooth
 import Foundation
+import LocalAuthentication
 import Security
 
 private let kGenericAccessUUID = CBUUID(string: "1800")
@@ -321,20 +322,20 @@ private func lumiIsKeychainAccessDeniedStatus(_ status: OSStatus) -> Bool {
 private let kLumiKeychainInteractionLock = NSLock()
 
 /// Runs `body` with legacy-keychain user interaction disabled, then restores
-/// the previous setting. kSecUseAuthenticationUIFail alone is NOT honoured by
+/// the previous setting. LAContext.interactionNotAllowed alone is NOT honoured by
 /// the legacy file-based keychain's ACL confirmation ("wants to use
 /// confidential information"): SecItemCopyMatching still blocks on the
 /// dialog (verified with a temp keychain whose ACL does not trust the
-/// caller). With interaction disabled the same read fails immediately with
-/// errSecAuthFailed / errSecInteractionNotAllowed.
+/// caller). With interaction disabled via C wrapper the same read fails
+/// immediately with errSecAuthFailed / errSecInteractionNotAllowed.
 private func lumiWithKeychainInteractionDisabled<T>(_ body: () -> T) -> T {
     kLumiKeychainInteractionLock.lock()
     defer { kLumiKeychainInteractionLock.unlock() }
-    var wasAllowed: DarwinBoolean = true
-    let getStatus = SecKeychainGetUserInteractionAllowed(&wasAllowed)
-    SecKeychainSetUserInteractionAllowed(false)
+    var wasAllowed: Int32 = 1
+    let getStatus = lumi_keychain_get_user_interaction_allowed(&wasAllowed)
+    _ = lumi_keychain_set_user_interaction_allowed(0)
     defer {
-        SecKeychainSetUserInteractionAllowed(getStatus == errSecSuccess ? wasAllowed.boolValue : true)
+        _ = lumi_keychain_set_user_interaction_allowed(getStatus == 0 ? wasAllowed : 1)
     }
     return body()
 }
@@ -348,13 +349,15 @@ private func lumiReadStoredPasswordData() -> (Int32, Data?) {
 }
 
 private func lumiReadStoredPasswordDataUnguarded() -> (Int32, Data?) {
+    let authContext = LAContext()
+    authContext.interactionNotAllowed = true
     let query: [String: Any] = [
         String(kSecClass): kSecClassGenericPassword,
         String(kSecAttrAccount): NSUserName(),
         String(kSecAttrService): kLumiKeychainService,
         String(kSecReturnData): kCFBooleanTrue!,
         String(kSecMatchLimit): kSecMatchLimitOne,
-        String(kSecUseAuthenticationUI): kSecUseAuthenticationUIFail
+        String(kSecUseAuthenticationContext): authContext
     ]
     var item: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &item)

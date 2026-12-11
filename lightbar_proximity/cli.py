@@ -10,7 +10,6 @@ import logging
 import subprocess
 import sys
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
 from typing import Optional
 
 from . import __version__

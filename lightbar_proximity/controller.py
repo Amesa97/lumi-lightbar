@@ -60,15 +60,15 @@ def _harden_requests_session(
         return sess
     try:
         sess.trust_env = False
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("设置 session.trust_env 失败: %s", exc)
     if hasattr(sess, "mount"):
         try:
             adapter = HTTPAdapter(max_retries=0)
             sess.mount("https://", adapter)
             sess.mount("http://", adapter)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("挂载直连 HTTPAdapter 失败: %s", exc)
     orig_request = getattr(sess, "request", None)
     if callable(orig_request):
         cap = float(http_timeout)
@@ -129,14 +129,17 @@ def _ensure_mijia_direct_requests(http_timeout: float = 3.5) -> None:
     for mod_name in ("mijiaAPI.apis", "mijiaAPI.devices"):
         try:
             mod = __import__(mod_name, fromlist=["requests"])
-        except Exception:
+        except Exception as exc:
+            logger.warning("无法导入 mijiaAPI 模块以注入直连超时代理 (%s): %s", mod_name, exc)
             continue
         cur = getattr(mod, "requests", None)
-        if cur is not None and not isinstance(cur, _DirectRequestsProxy):
+        if cur is None:
+            logger.warning("mijiaAPI 模块缺少 requests 属性，直连超时代理未生效 (%s)", mod_name)
+        elif not isinstance(cur, _DirectRequestsProxy):
             try:
                 setattr(mod, "requests", _DirectRequestsProxy(cur, http_timeout=http_timeout))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("无法注入 mijiaAPI 直连超时代理 (%s): %s", mod_name, exc)
 _SECONDARY_LIGHT_HINTS = (
     "brightness",
     "color-temperature",
@@ -217,8 +220,8 @@ class MijiaLightController:
             try:
                 api._init_session = _wrapped_init_session
                 api._lightbar_init_wrapped = True
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("包装 mijiaAPI._init_session 失败: %s", exc)
 
     def _get_api(self) -> mijiaAPI:
         with self._lock:
@@ -238,6 +241,11 @@ class MijiaLightController:
             self._last_raw_devices_ts = -999.0
             self._cached_room_map.clear()
             self._confirmed_miot_dids.clear()
+
+    def clear_lan_unreachable_backoff(self) -> None:
+        """清除短暂局域网不可达负缓存，确保回家/解锁后立即执行新鲜局域网探测。"""
+        with self._lock:
+            self._lan_unreachable_until = -1e9
 
     def has_local_credentials(self) -> bool:
         """检查本地是否已存有非空米家登录凭据。"""
@@ -272,8 +280,8 @@ class MijiaLightController:
             if path.exists():
                 try:
                     path.unlink()
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("删除米家本地文件失败 (%s): %s", path, exc)
 
     def start_qr_login(self, force_new: bool = False) -> dict:
         """获取二维码登录数据并生成本地二维码 PNG；force_new=True 时强制开启新账号扫码。"""
@@ -283,8 +291,8 @@ class MijiaLightController:
             except Exception:
                 try:
                     self.auth_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("清理损坏的米家凭据失败 (%s): %s", self.auth_path, exc)
                 login_api = mijiaAPI(auth_data_path=str(self.auth_path))
             # Only clear in-memory auth_data so canceling keeps an existing valid account intact.
             login_api.auth_data = {}
@@ -302,8 +310,8 @@ class MijiaLightController:
             if self.auth_path.exists():
                 try:
                     os.chmod(self.auth_path, 0o600)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("设置凭据文件权限失败 (%s): %s", self.auth_path, exc)
             return {"refreshed": True}
 
         self.qr_image_path.parent.mkdir(parents=True, exist_ok=True)
@@ -314,8 +322,8 @@ class MijiaLightController:
         img.save(str(self.qr_image_path))
         try:
             os.chmod(self.qr_image_path, 0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("设置二维码文件权限失败 (%s): %s", self.qr_image_path, exc)
 
         out = {
             "refreshed": False,
@@ -335,8 +343,8 @@ class MijiaLightController:
         if self.auth_path.exists():
             try:
                 os.chmod(self.auth_path, 0o600)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("设置凭据文件权限失败 (%s): %s", self.auth_path, exc)
         if api is not None:
             with self._lock:
                 self.reset_session()
@@ -476,8 +484,8 @@ class MijiaLightController:
                 data = json.loads(cache_file.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
                     return data
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as exc:
+                logger.debug("读取设备规格缓存失败 (%s): %s", cache_file, exc)
 
         try:
             session = requests.Session()
@@ -492,8 +500,8 @@ class MijiaLightController:
                         json.dumps(normalized, indent=2, ensure_ascii=False) + "\n",
                         encoding="utf-8",
                     )
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("写入设备规格缓存失败 (%s): %s", cache_file, exc)
                 return normalized
         except Exception as exc:
             logger.debug("直连获取 miot-spec %s 失败: %s", spec_type, exc)
@@ -902,8 +910,8 @@ class MijiaLightController:
                 for dev in refreshed or []:
                     if isinstance(dev, dict) and dev.get("did"):
                         self._cached_raw_devices[str(dev["did"])] = dev
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("刷新灯组缺失设备元数据失败: %s", exc)
 
         room_map = self._cached_room_map
         normalized: list[dict] = []
@@ -1342,8 +1350,8 @@ class MijiaLightController:
         if changed:
             try:
                 save_config(cfg, path=self.config_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("持久化自动探测协议失败 (%s): %s", did_s, exc)
 
     def _send_lan_props_at_ip(
         self, ip: str, token: str, cfg: AppConfig, props: list[dict]
@@ -1784,8 +1792,8 @@ class MijiaLightController:
                 try:
                     self._set_cloud_prop(prop, None, False, lang=lang)
                     return {"did": did, "name": member_name, "siid": siid, "ok": True, "channel": "cloud", "error": None}
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("虚拟灯组云端控制失败，改用子设备局域网扇出 (%s): %s", did, redact_ip_text(str(exc)))
             sub_raw = [{"did": sdid, "siid": 2, "piid": 1, "enabled": True} for sdid in sub_dids]
             sub_entries = self.resolve_group_members_payload(
                 sub_raw, existing_members=self._collect_existing_member_pool(cfg)
@@ -2273,28 +2281,130 @@ class MijiaLightController:
         allow_cloud: bool = True,
         color_temp: Optional[int] = None,
     ) -> dict[str, Any]:
-        """带居家局域网安全锚点的灯光组同步控制：先验主灯具，主灯在局域网不可达时绝不触碰云端组员。"""
-        primary_channel = self.set_power(
-            cfg,
-            power_on,
-            brightness=brightness,
-            allow_cloud=allow_cloud,
-            color_temp=color_temp,
+        """带居家局域网安全锚点的灯光组同步控制：
+
+        - 开灯：先验主灯具成功再联动组员，主灯失败或离家时绝不误亮台灯等副灯。
+        - 关灯：并发向主灯与局域网组员下发关灯指令，避免合盖休眠断网前或主灯卡死时副灯漏关。
+        """
+        members = (
+            [
+                m
+                for m in (cfg.group_devices or [])
+                if isinstance(m, dict)
+                and m.get("did")
+                and bool(m.get("enabled", True))
+                and not (str(m.get("did")) == str(cfg.did or "") and int(m.get("siid", 2) or 2) == cfg.on_siid)
+            ]
+            if (cfg.group_sync_enabled and cfg.group_devices)
+            else []
         )
-        group_results: list[dict[str, Any]] = []
-        if cfg.group_sync_enabled and cfg.group_devices:
-            # 主灯具局域网成功或已验明同网段在线，已证实主机就在桌边；允许组内蓝牙 Mesh / 网关灯具走云端同步。
-            lan_verified = (primary_channel == "lan") or (
-                str(cfg.did or "").isdigit()
-                and self.lan_client.was_recently_seen_on_lan(int(cfg.did), within_sec=15.0)
+
+        if power_on or not members:
+            primary_channel = self.set_power(
+                cfg,
+                power_on,
+                brightness=brightness,
+                allow_cloud=allow_cloud,
+                color_temp=color_temp,
             )
-            member_allow_cloud = allow_cloud or lan_verified
-            group_results = self.set_group_members_power(
-                cfg, power_on, allow_cloud=member_allow_cloud
+            group_results: list[dict[str, Any]] = []
+            if members:
+                # 主灯具局域网成功或已验明同网段在线，已证实主机就在桌边；允许组内蓝牙 Mesh / 网关灯具走云端同步。
+                lan_verified = (primary_channel == "lan") or (
+                    str(cfg.did or "").isdigit()
+                    and self.lan_client.was_recently_seen_on_lan(int(cfg.did), within_sec=15.0)
+                )
+                member_allow_cloud = allow_cloud or lan_verified
+                group_results = self.set_group_members_power(
+                    cfg, power_on, allow_cloud=member_allow_cloud
+                )
+            return {
+                "primary_channel": primary_channel,
+                "group_results": group_results,
+            }
+
+        lan_indices: list[int] = []
+        for idx, member in enumerate(members):
+            did = str(member.get("did") or "").strip()
+            local_ip = member.get("local_ip") or (cfg.local_ip if did == cfg.did else None)
+            token = member.get("token") or (cfg.token if did == cfg.did else None)
+            proto = str(member.get("lan_protocol") or "auto").lower()
+            if (
+                proto != "cloud"
+                and isinstance(local_ip, str)
+                and local_ip
+                and is_valid_token_hex(token)
+            ):
+                lan_indices.append(idx)
+
+        ordered: dict[int, dict[str, Any]] = {}
+        lang = self._effective_lang(cfg)
+        with ThreadPoolExecutor(max_workers=min(6, 1 + len(lan_indices))) as pool:
+            primary_fut = pool.submit(
+                self.set_power,
+                cfg,
+                False,
+                brightness=None,
+                allow_cloud=allow_cloud,
+                color_temp=None,
             )
+            lan_futs = {
+                pool.submit(self._control_single_group_member, cfg, members[idx], False, False): idx
+                for idx in lan_indices
+            }
+            for fut in as_completed(lan_futs):
+                idx = lan_futs[fut]
+                try:
+                    ordered[idx] = fut.result()
+                except Exception as exc:
+                    m = members[idx]
+                    ordered[idx] = {
+                        "did": str(m.get("did") or ""),
+                        "name": redact_ip_text(str(m.get("name") or m.get("model") or m.get("did") or ""), lang=lang),
+                        "ok": False,
+                        "error": redact_ip_text(str(exc), lang=lang),
+                    }
+            # 务必在读取 primary_fut 结果前等待所有局域网成员关灯结束，即使主灯超时台灯也能熄灭。
+            primary_channel = primary_fut.result()
+
+        lan_verified = (primary_channel == "lan") or (
+            str(cfg.did or "").isdigit()
+            and self.lan_client.was_recently_seen_on_lan(int(cfg.did), within_sec=15.0)
+        )
+        member_allow_cloud = allow_cloud or lan_verified
+        remaining_indices = [
+            idx
+            for idx in range(len(members))
+            if idx not in ordered or (not ordered[idx].get("ok") and member_allow_cloud)
+        ]
+        if remaining_indices:
+            with ThreadPoolExecutor(max_workers=min(6, len(remaining_indices))) as pool:
+                rem_futs = {
+                    pool.submit(
+                        self._control_single_group_member,
+                        cfg,
+                        members[idx],
+                        False,
+                        member_allow_cloud,
+                    ): idx
+                    for idx in remaining_indices
+                }
+                for fut in as_completed(rem_futs):
+                    idx = rem_futs[fut]
+                    try:
+                        ordered[idx] = fut.result()
+                    except Exception as exc:
+                        m = members[idx]
+                        ordered[idx] = {
+                            "did": str(m.get("did") or ""),
+                            "name": redact_ip_text(str(m.get("name") or m.get("model") or m.get("did") or ""), lang=lang),
+                            "ok": False,
+                            "error": redact_ip_text(str(exc), lang=lang),
+                        }
+
         return {
             "primary_channel": primary_channel,
-            "group_results": group_results,
+            "group_results": [ordered[idx] for idx in range(len(members))],
         }
 
     def set_light_targets(
@@ -2706,8 +2816,8 @@ class MijiaLightController:
                         expected_did=expected_did,
                     )
                     return st["is_on"]
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("读取传统 miIO 开关状态失败: %s", redact_ip_text(str(exc)))
             else:
                 try:
                     val = self.lan_client.get_miot_property(

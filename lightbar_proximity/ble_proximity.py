@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .ambient import is_clamshell_closed
 from .config import AppConfig, resolve_language
 from .system_state import is_screen_locked
 
@@ -780,6 +781,12 @@ class BLEProximityManager:
                 if getattr(c, name_attr, None) != cleaned:
                     setattr(c, name_attr, cleaned)
 
+    def _is_clamshell_blocked(self, cfg: Optional[AppConfig] = None) -> bool:
+        c = cfg or self._get_config()
+        if bool(getattr(c, "clamshell_mode_enabled", False)):
+            return False
+        return bool(is_clamshell_closed())
+
     def _handle_presence_transition(
         self,
         presence: bool,
@@ -793,6 +800,9 @@ class BLEProximityManager:
 
         if presence:
             if c.ble_paused:
+                return
+            if self._is_clamshell_blocked(c):
+                logger.debug("笔记本合盖且未开启合盖模式，忽略蓝牙靠近唤醒/亮灯/解锁")
                 return
             if device_role in ("primary", "backup"):
                 with self._lock:
@@ -894,6 +904,8 @@ class BLEProximityManager:
         c = self._get_config()
         if not c.ble_enabled or c.ble_paused or not c.ble_auto_unlock_enabled:
             return
+        if self._is_clamshell_blocked(c):
+            return
         snap = self.backend.get_snapshot()
         if snap.get("bluetooth_state") != "poweredOn" or not snap.get("bluetooth_authorized", True):
             return
@@ -943,6 +955,8 @@ class BLEProximityManager:
 
         c = self._get_config()
         if not c.ble_enabled or c.ble_paused or not c.ble_auto_unlock_enabled or c.ble_wake_without_unlocking:
+            return
+        if self._is_clamshell_blocked(c):
             return
 
         snap = self.backend.get_snapshot()
@@ -1107,7 +1121,6 @@ class BLEProximityManager:
         conn_mode = str(snap.get("connection_mode") or "disconnected") if c.ble_enabled else "disconnected"
         leaving_cd = snap.get("leaving_countdown") if signal_detected else None
         raw_presence = bool(snap.get("presence"))
-        has_initial_signal = bool(snap.get("has_initial_signal"))
 
         # 阶段 1：蓝牙信号检测
         if not c.ble_enabled:

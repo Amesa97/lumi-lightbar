@@ -294,24 +294,29 @@ class NativeBindingTests(unittest.TestCase):
 
 
 class SwiftNonInteractiveReadSourceTests(unittest.TestCase):
-    """kSecUseAuthenticationUIFail alone does not stop the legacy keychain ACL
+    """LAContext.interactionNotAllowed alone does not stop the legacy keychain ACL
     dialog (SecItemCopyMatching still blocks); the read must also run with
-    SecKeychainSetUserInteractionAllowed(false). Guard against regressions."""
+    SecKeychainSetUserInteractionAllowed(false) (wrapped in lowlevel.c). Guard against regressions."""
 
     def test_password_data_read_disables_keychain_interaction(self) -> None:
         import re
         from pathlib import Path
 
-        src = (Path(__file__).resolve().parents[1] / "native" / "lumi_ble" / "LumiBLEBridge.swift").read_text(
-            encoding="utf-8"
-        )
+        native_dir = Path(__file__).resolve().parents[1] / "native" / "lumi_ble"
+        src = (native_dir / "LumiBLEBridge.swift").read_text(encoding="utf-8")
+        c_src = (native_dir / "lowlevel.c").read_text(encoding="utf-8")
         m = re.search(r"func lumiReadStoredPasswordData\(\)[^{]*\{(.*?)\n\}", src, re.S)
         self.assertIsNotNone(m)
         self.assertIn("lumiWithKeychainInteractionDisabled", m.group(1))
         helper = re.search(r"func lumiWithKeychainInteractionDisabled<T>.*?\n\}", src, re.S)
         self.assertIsNotNone(helper)
-        self.assertIn("SecKeychainSetUserInteractionAllowed(false)", helper.group(0))
-        self.assertIn("kSecUseAuthenticationUIFail", src)
+        self.assertIn("lumi_keychain_set_user_interaction_allowed(0)", helper.group(0))
+        self.assertIn("LAContext()", src)
+        self.assertIn("interactionNotAllowed = true", src)
+        self.assertIn("kSecUseAuthenticationContext", src)
+        c_helper = re.search(r"int lumi_keychain_set_user_interaction_allowed.*?\n\}", c_src, re.S)
+        self.assertIsNotNone(c_helper)
+        self.assertIn("SecKeychainSetUserInteractionAllowed", c_helper.group(0))
         # submit path must use the guarded reader, never a raw kSecReturnData query
         typer = re.search(r"func lumiTypeKeychainPassword\(.*?\n\}", src, re.S)
         self.assertIsNotNone(typer)

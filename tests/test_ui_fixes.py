@@ -5,7 +5,6 @@ import re
 import socket
 import sys
 import tempfile
-import threading
 import time
 import types
 import unittest
@@ -208,7 +207,7 @@ class DashboardHTTPServerTests(unittest.TestCase):
         ).encode("ascii")
 
         bad_cases = [
-            ("403", f"POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nX-LightBar-Token: wrong\r\nContent-Type: application/json\r\nContent-Length: 21\r\n\r\n{{\"action\":\"sync_stat\"}}".encode("ascii")),
+            ("403", "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nX-LightBar-Token: wrong\r\nContent-Type: application/json\r\nContent-Length: 21\r\n\r\n{\"action\":\"sync_stat\"}".encode("ascii")),
             ("404", f"POST /api/unknown_route HTTP/1.1\r\nHost: 127.0.0.1\r\nX-LightBar-Token: {self.tok}\r\nContent-Type: application/json\r\nContent-Length: 21\r\n\r\n{{\"action\":\"sync_stat\"}}".encode("ascii")),
             ("415", f"POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nX-LightBar-Token: {self.tok}\r\nContent-Type: text/plain\r\nContent-Length: 21\r\n\r\n{{\"action\":\"sync_stat\"}}".encode("ascii")),
             ("415", f"POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nX-LightBar-Token: {self.tok}\r\nContent-Type: application/json\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{{}}".encode("ascii")),
@@ -887,7 +886,7 @@ class Tier5BackendHardeningTests(unittest.TestCase):
         fake_backend.available = False
         for lang in ("zh", "en"):
             mgr = BLEProximityManager(
-                lambda l=lang: AppConfig(language=l),
+                lambda cur_lang=lang: AppConfig(language=cur_lang),
                 lambda *_a: None,
                 backend=fake_backend,
             )

@@ -31,14 +31,22 @@ class UnixSocketServer:
         self._thread: Optional[threading.Thread] = None
 
     def start(self) -> None:
-        self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        parent = self.socket_path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        try:
+            st_parent = parent.stat()
+            resolved_parent = parent.resolve()
+            if resolved_parent not in (Path("/tmp"), Path("/private/tmp")) and not (st_parent.st_mode & 0o1000):
+                os.chmod(parent, 0o700)
+        except OSError as exc:
+            logger.debug("设置 IPC 运行目录权限失败 (%s): %s", parent, exc)
         if self.socket_path.exists():
             if send_request({"cmd": "ping"}, socket_path=self.socket_path, timeout=0.5) is not None:
                 raise RuntimeError(f"Socket {self.socket_path} 已被活跃实例占用")
             try:
                 self.socket_path.unlink()
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("清理残留 IPC Socket 失败 (%s): %s", self.socket_path, exc)
 
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv.bind(str(self.socket_path))
@@ -110,16 +118,16 @@ class UnixSocketServer:
         if self._sock is not None:
             try:
                 self._sock.close()
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("关闭 IPC 监听 Socket 失败: %s", exc)
             self._sock = None
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=1.5)
         if self.socket_path.exists():
             try:
                 self.socket_path.unlink()
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("删除 IPC Socket 失败 (%s): %s", self.socket_path, exc)
 
 
 def send_request(
@@ -161,5 +169,5 @@ def send_request(
     finally:
         try:
             client.close()
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("关闭 IPC 客户端 Socket 失败: %s", exc)
