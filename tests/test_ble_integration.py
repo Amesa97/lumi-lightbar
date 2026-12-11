@@ -16,6 +16,16 @@ from lightbar_proximity.engine import ProximityEngine
 from lightbar_proximity.wellness import SeatedPresenceDetector
 
 
+def _wait_until(predicate: Callable[[], bool], timeout: float = 1.5, step: float = 0.01) -> bool:
+    """轮询等待异步定时回调条件成立，避免在负载较高的 CI 虚拟 runner 上因固定短 sleep 偶发抖动。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(step)
+    return bool(predicate())
+
+
 class FakeBLEBackend:
     """可控确定性的原生 BLE 后端替身（用于覆盖四阶段状态、唤醒、锁屏、解锁复核与失败熔断）。"""
 
@@ -369,7 +379,9 @@ class BLEIntegrationTests(unittest.TestCase):
             fake.has_pw = True
             fake.screen_locked = True
             fake.emit({"type": "presence_changed", "presence": True, "reason": "close", "rssi": -48})
-            time.sleep(0.12)
+            self.assertTrue(
+                _wait_until(lambda: fake.submit_calls == 1 and mgr.unlock_exec_status == "failed")
+            )
             self.assertEqual(fake.submit_calls, 1)
             st_failed = mgr.get_status(screen_locked=True)
             self.assertEqual(st_failed["stage_unlock_result"]["status"], "failed")
@@ -385,7 +397,7 @@ class BLEIntegrationTests(unittest.TestCase):
             fake.emit({"type": "password_updated", "saved": True})
             self.assertFalse(mgr.unlock_attempt_failed)
             mgr._schedule_try_unlock_if_eligible()
-            time.sleep(0.03)
+            self.assertTrue(_wait_until(lambda: fake.submit_calls == 2))
             self.assertEqual(fake.submit_calls, 2)
             fake.screen_locked = False
             mgr.on_screen_unlocked()
@@ -452,7 +464,7 @@ class BLEIntegrationTests(unittest.TestCase):
             self.assertEqual(lamp_decisions, [None])
             # 显示器唤醒通知到达后，电脑正常提交解锁并在系统确认后完成解锁
             mgr2.on_display_wake()
-            time.sleep(0.05)
+            self.assertTrue(_wait_until(lambda: fake2.submit_calls == 1))
             self.assertEqual(fake2.submit_calls, 1)
             fake2.screen_locked = False
             mgr2.on_screen_unlocked()
@@ -580,7 +592,7 @@ class BLEIntegrationTests(unittest.TestCase):
             cfg_count_before = len(fake.configured_payloads)
             fake.snapshot["presence"] = True
             mgr.on_system_wake()
-            time.sleep(0.05)
+            self.assertTrue(_wait_until(lambda: len(fake.configured_payloads) > cfg_count_before))
             self.assertGreater(len(fake.configured_payloads), cfg_count_before)
         finally:
             mgr.shutdown()
@@ -659,7 +671,7 @@ class BLEIntegrationTests(unittest.TestCase):
             self.assertGreaterEqual(fake.wake_calls, 1)
             self.assertIn("ble_close", events)
             mgr.on_display_wake()
-            time.sleep(0.05)
+            self.assertTrue(_wait_until(lambda: fake.submit_calls == 1))
             self.assertEqual(fake.submit_calls, 1)
             fake.screen_locked = False
             mgr.on_screen_unlocked()
@@ -802,7 +814,7 @@ class BLEIntegrationTests(unittest.TestCase):
                 "rssi": -46,
                 "device_role": "primary",
             })
-            time.sleep(0.08)
+            self.assertTrue(_wait_until(lambda: fake.submit_calls == 1))
             self.assertEqual(fake.submit_calls, 1)
 
             # Reset and simulate wake from display sleep -> uses UNLOCK_DELAY_SECONDS (0.22s)
@@ -814,7 +826,7 @@ class BLEIntegrationTests(unittest.TestCase):
             mgr.on_display_wake()
             time.sleep(0.08)
             self.assertEqual(fake.submit_calls, 1)
-            time.sleep(0.20)
+            self.assertTrue(_wait_until(lambda: fake.submit_calls == 2))
             self.assertEqual(fake.submit_calls, 2)
         finally:
             mgr.shutdown()
@@ -863,7 +875,7 @@ class BLEIntegrationTests(unittest.TestCase):
                 "rssi": -50,
                 "device_role": "primary",
             })
-            time.sleep(0.04)
+            self.assertTrue(_wait_until(lambda: fake.submit_calls == 1))
             self.assertEqual(fake.submit_calls, 1)
             fake.screen_locked = False
             mgr.on_screen_unlocked()
@@ -893,10 +905,10 @@ class BLEIntegrationTests(unittest.TestCase):
                 "rssi": -52,
                 "device_role": "backup",
             })
-            time.sleep(0.04)
+            self.assertTrue(_wait_until(lambda: fake.submit_calls == 2))
             self.assertEqual(fake.submit_calls, 2)
             fake.screen_locked = False
-            time.sleep(0.08)
+            self.assertTrue(_wait_until(lambda: len(fake.unlock_notifications) == count_after_os + 1))
             self.assertEqual(len(fake.unlock_notifications), count_after_os + 1)
             self.assertEqual(fake.unlock_notifications[-1], ("ble_auto", "backup"))
             mgr.on_screen_unlocked()
