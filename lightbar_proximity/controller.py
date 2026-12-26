@@ -137,7 +137,7 @@ def _ensure_mijia_direct_requests(http_timeout: float = 3.5) -> None:
             logger.warning("mijiaAPI 模块缺少 requests 属性，直连超时代理未生效 (%s)", mod_name)
         elif not isinstance(cur, _DirectRequestsProxy):
             try:
-                setattr(mod, "requests", _DirectRequestsProxy(cur, http_timeout=http_timeout))
+                mod.requests = _DirectRequestsProxy(cur, http_timeout=http_timeout)
             except Exception as exc:
                 logger.warning("无法注入 mijiaAPI 直连超时代理 (%s): %s", mod_name, exc)
 _SECONDARY_LIGHT_HINTS = (
@@ -187,6 +187,7 @@ class MijiaLightController:
         self._api: Optional[mijiaAPI] = None
         self.lan_client = LocalMiIOClient()
         self._last_lan_discover_fail_ts: float = -999.0
+        self._last_member_discover_fail_ts: dict[str, float] = {}
         self._lan_rpc_backoff_until: float = -999.0
         self._lan_unreachable_until: float = -1e9
         self._cached_raw_devices: dict[str, dict] = {}
@@ -236,6 +237,7 @@ class MijiaLightController:
             self.lan_client.invalidate()
             self._lan_rpc_backoff_until = -999.0
             self._last_lan_discover_fail_ts = -999.0
+            self._last_member_discover_fail_ts.clear()
             self._lan_unreachable_until = -1e9
             self._cached_raw_devices.clear()
             self._last_raw_devices_ts = -999.0
@@ -246,6 +248,8 @@ class MijiaLightController:
         """清除短暂局域网不可达负缓存，确保回家/解锁后立即执行新鲜局域网探测。"""
         with self._lock:
             self._lan_unreachable_until = -1e9
+            self._last_lan_discover_fail_ts = -999.0
+            self._last_member_discover_fail_ts.clear()
 
     def has_local_credentials(self) -> bool:
         """检查本地是否已存有非空米家登录凭据。"""
@@ -1067,8 +1071,7 @@ class MijiaLightController:
             member_names: list[str] = []
             if include_primary and primary_label:
                 member_names.append(primary_label)
-            for sm in safe_members:
-                member_names.append(str(sm.get("name") or sm.get("model_label") or sm["did"]))
+            member_names.extend(str(sm.get("name") or sm.get("model_label") or sm["did"]) for sm in safe_members)
             safe_groups.append(
                 {
                     "id": str(grp["id"]),
@@ -1237,6 +1240,10 @@ class MijiaLightController:
             if cfg.local_ip != new_ip:
                 cfg.local_ip = new_ip
                 save_config(cfg, path=self.config_path)
+            with self._lock:
+                cached_dev = self._cached_raw_devices.get(str(target_did))
+                if isinstance(cached_dev, dict):
+                    cached_dev["localip"] = new_ip
             self._last_lan_discover_fail_ts = -999.0
             self._lan_rpc_backoff_until = -999.0
             self._lan_unreachable_until = -1e9
@@ -1353,6 +1360,72 @@ class MijiaLightController:
             except OSError as exc:
                 logger.debug("持久化自动探测协议失败 (%s): %s", did_s, exc)
 
+    def _persist_member_local_ip(self, cfg: AppConfig, did: str, new_ip: str) -> None:
+        """同步将广播探测到的新局域网 IP 写入主配置、group_devices 与 light_groups。"""
+        did_s = str(did or "").strip()
+        ip_s = str(new_ip or "").strip()
+        if not did_s or not ip_s:
+            return
+        with self._lock:
+            changed = False
+            cached_dev = self._cached_raw_devices.get(did_s)
+            if isinstance(cached_dev, dict) and cached_dev.get("localip") != ip_s:
+                cached_dev["localip"] = ip_s
+            if str(cfg.did or "") == did_s and cfg.local_ip != ip_s:
+                cfg.local_ip = ip_s
+                changed = True
+            for m in cfg.group_devices or []:
+                if isinstance(m, dict) and str(m.get("did") or "") == did_s and m.get("local_ip") != ip_s:
+                    m["local_ip"] = ip_s
+                    changed = True
+            for grp in cfg.light_groups or []:
+                if not isinstance(grp, dict):
+                    continue
+                for m in grp.get("members") or []:
+                    if isinstance(m, dict) and str(m.get("did") or "") == did_s and m.get("local_ip") != ip_s:
+                        m["local_ip"] = ip_s
+                        changed = True
+            if changed:
+                try:
+                    save_config(cfg, path=self.config_path)
+                except OSError as exc:
+                    logger.debug("持久化组员新局域网 IP 失败 (%s): %s", did_s, exc)
+
+    def _rediscover_member_ip(
+        self,
+        cfg: AppConfig,
+        member: dict,
+        did: str,
+        old_ip: str,
+        port: int = 54321,
+    ) -> Optional[str]:
+        """组员单播握手超时时，通过局域网广播发现 DHCP 新 IP 并同步持久化（含 20s 负缓存防抖）。"""
+        did_s = str(did or "").strip()
+        if not did_s.isdigit():
+            return None
+        now = time.monotonic()
+        with self._lock:
+            last_fail = self._last_member_discover_fail_ts.get(did_s, -999.0)
+        if (now - last_fail) < 20.0:
+            return None
+        new_ip: Optional[str] = None
+        for _ in range(2):
+            new_ip = self._discover_and_record_ip(int(did_s), port=port, timeout=0.45)
+            if new_ip:
+                break
+        if new_ip:
+            with self._lock:
+                self._last_member_discover_fail_ts.pop(did_s, None)
+            if new_ip != old_ip:
+                member["local_ip"] = new_ip
+                self._persist_member_local_ip(cfg, did_s, new_ip)
+                logger.info("灯光组成员局域网 IP 已自动更新 (%s)", did_s)
+                return new_ip
+            return None
+        with self._lock:
+            self._last_member_discover_fail_ts[did_s] = time.monotonic()
+        return None
+
     def _send_lan_props_at_ip(
         self, ip: str, token: str, cfg: AppConfig, props: list[dict]
     ) -> None:
@@ -1422,7 +1495,8 @@ class MijiaLightController:
         lan_err: Optional[Exception] = None
         should_backoff_lan = False
         token = cfg.token
-        assert token is not None
+        if not token:
+            return (False, None, False)
 
         try:
             if cfg.local_ip:
@@ -1752,19 +1826,18 @@ class MijiaLightController:
         proto = str(member.get("lan_protocol") or "auto").lower()
 
         if proto != "cloud" and (cfg.prefer_lan or not allow_cloud) and isinstance(local_ip, str) and local_ip and is_valid_token_hex(token):
-            try:
+            def _send_member_power_at(target_ip: str) -> None:
                 if proto == "miio_legacy" and siid == 2 and piid == 1:
                     expected_did = int(did) if did.isdigit() else None
                     self.lan_client.set_legacy_power(
-                        local_ip, token, bool(power_on), port=lan_port, timeout=0.65, expected_did=expected_did
+                        target_ip, token, bool(power_on), port=lan_port, timeout=0.65, expected_did=expected_did
                     )
-                    return {"did": did, "name": member_name, "siid": siid, "ok": True, "channel": "lan", "error": None}
+                    return
                 try:
                     self.lan_client.set_miot_property(
-                        local_ip, token, did, siid, piid, bool(power_on), port=lan_port, timeout=0.80
+                        target_ip, token, did, siid, piid, bool(power_on), port=lan_port, timeout=0.80
                     )
                     self._confirmed_miot_dids.add(did)
-                    return {"did": did, "name": member_name, "siid": siid, "ok": True, "channel": "lan", "error": None}
                 except (MiIOProtocolError, MiIOTimeoutError) as exc:
                     if isinstance(exc, MiIOHandshakeTimeoutError):
                         raise
@@ -1777,12 +1850,23 @@ class MijiaLightController:
                     ):
                         expected_did = int(did) if did.isdigit() else None
                         self.lan_client.set_legacy_power(
-                            local_ip, token, bool(power_on), port=lan_port, timeout=0.65, expected_did=expected_did
+                            target_ip, token, bool(power_on), port=lan_port, timeout=0.65, expected_did=expected_did
                         )
                         member["lan_protocol"] = "miio_legacy"
                         self._persist_lan_protocol(cfg, did, "miio_legacy")
-                        return {"did": did, "name": member_name, "siid": siid, "ok": True, "channel": "lan", "error": None}
+                        return
                     raise
+
+            try:
+                try:
+                    _send_member_power_at(local_ip)
+                except MiIOHandshakeTimeoutError:
+                    new_ip = self._rediscover_member_ip(cfg, member, did, local_ip, port=lan_port)
+                    if not new_ip:
+                        raise
+                    local_ip = new_ip
+                    _send_member_power_at(local_ip)
+                return {"did": did, "name": member_name, "siid": siid, "ok": True, "channel": "lan", "error": None}
             except Exception as lan_exc:
                 logger.debug("灯光组成员局域网控制失败，尝试回退云端: %s", redact_ip_text(str(lan_exc)))
 
@@ -1880,8 +1964,7 @@ class MijiaLightController:
                         "ok": False,
                         "error": redact_ip_text(str(exc), lang=lang),
                     }
-            for idx in range(len(members)):
-                results.append(ordered[idx])
+            results.extend(ordered[idx] for idx in range(len(members)))
         return results
 
     _MEMBER_CT_DEFAULT_RANGE = (2700, 6500)
@@ -2034,24 +2117,27 @@ class MijiaLightController:
             )
             lan_err: Optional[Exception] = None
             if lan_possible:
-                try:
+                if is_legacy or status != "ok":
+                    # 传统 miIO 组员（如 yeelink.light.lamp9），或规格不可读时按传统协议尝试
+                    if not is_legacy and not self._is_silent_legacy_candidate(did, model=member.get("model")):
+                        return _result(True, skipped=True, reason="spec_unavailable")
+                elif info is None:
+                    return _result(True, skipped=True, reason="spec_unavailable")
+
+                def _send_member_ct_at(target_ip: str) -> None:
                     if is_legacy or status != "ok":
-                        # 传统 miIO 组员（如 yeelink.light.lamp9），或规格不可读时按传统协议尝试
-                        if not is_legacy and not self._is_silent_legacy_candidate(did, model=member.get("model")):
-                            return _result(True, skipped=True, reason="spec_unavailable")
                         self.lan_client.set_legacy_color_temp(
-                            local_ip, token, kelvin, ct_min=ct_min, ct_max=ct_max,
+                            target_ip, token, kelvin, ct_min=ct_min, ct_max=ct_max,
                             port=lan_port, timeout=0.65, expected_did=expected_did,
                         )
-                        return _result(True, "lan")
+                        return
                     assert info is not None
                     try:
                         self.lan_client.set_miot_property(
-                            local_ip, token, did, int(info["siid"]), int(info["piid"]), kelvin,
+                            target_ip, token, did, int(info["siid"]), int(info["piid"]), kelvin,
                             port=lan_port, timeout=0.80,
                         )
                         self._confirmed_miot_dids.add(did)
-                        return _result(True, "lan")
                     except (MiIOProtocolError, MiIOTimeoutError) as exc:
                         if isinstance(exc, MiIOHandshakeTimeoutError):
                             raise
@@ -2059,13 +2145,24 @@ class MijiaLightController:
                             proto, did, exc, model=member.get("model")
                         ):
                             self.lan_client.set_legacy_color_temp(
-                                local_ip, token, kelvin, ct_min=ct_min, ct_max=ct_max,
+                                target_ip, token, kelvin, ct_min=ct_min, ct_max=ct_max,
                                 port=lan_port, timeout=0.65, expected_did=expected_did,
                             )
                             member["lan_protocol"] = "miio_legacy"
                             self._persist_lan_protocol(cfg, did, "miio_legacy")
-                            return _result(True, "lan")
+                            return
                         raise
+
+                try:
+                    try:
+                        _send_member_ct_at(str(local_ip))
+                    except MiIOHandshakeTimeoutError:
+                        new_ip = self._rediscover_member_ip(cfg, member, did, str(local_ip), port=lan_port)
+                        if not new_ip:
+                            raise
+                        local_ip = new_ip
+                        _send_member_ct_at(local_ip)
+                    return _result(True, "lan")
                 except Exception as exc:
                     lan_err = exc
                     logger.debug("灯光组成员局域网色温下发失败，尝试回退云端: %s", redact_ip_text(str(exc)))
@@ -2090,7 +2187,8 @@ class MijiaLightController:
                 )
             if not self.has_local_credentials():
                 return _result(False, error=_c_tr(lang, "未登录米家云端", "Not signed in to Mijia Cloud"))
-            assert info is not None
+            if info is None:
+                return _result(True, skipped=True, reason="spec_unavailable")
             prop = {"did": did, "siid": int(info["siid"]), "piid": int(info["piid"]), "value": kelvin}
             self._set_cloud_prop(prop, lan_err, False, lang=lang)
             return _result(True, "cloud")

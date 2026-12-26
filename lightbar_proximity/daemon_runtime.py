@@ -8,10 +8,20 @@ import queue
 import socket
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
+from .config import (
+    BLE_BOOL_CONFIG_KEYS,
+    BLE_OPTIONAL_STR_CONFIG_KEYS,
+    CONFIG_INT_BOUNDS,
+    DIRECT_INT_CONFIG_UPDATE_KEYS,
+    RHYTHM_TIME_CONFIG_KEYS,
+    SIMPLE_BOOL_CONFIG_KEYS,
+    WELLNESS_BOOL_CONFIG_KEYS,
+)
 from .daemon_state import LockedState
 
 logger = logging.getLogger(__name__)
@@ -134,54 +144,26 @@ class DaemonRuntime:
             self.engine.last_ambient_lux = est_r
             return (raw_r, est_r)
 
-    def apply_config_updates(self, updates: dict[str, Any]) -> Any:
-        with self.lock:
-            base_cfg = self.state["config"]
-        req_lang = updates.get("language")
-        cfg_lang = (
-            req_lang
-            if isinstance(req_lang, str) and req_lang.strip().lower() in ("auto", "zh", "en")
-            else base_cfg.language
-        )
-        self.env.validate_config_values(updates, lang=self.env.resolve_language(cfg_lang))
-        cur_cfg = replace(base_cfg)
+    def _apply_brightness_pair(
+        self,
+        cur_cfg: Any,
+        updates: dict[str, Any],
+        min_key: str,
+        max_key: str,
+    ) -> None:
+        lo_min, hi_min = CONFIG_INT_BOUNDS[min_key]
+        lo_max, hi_max = CONFIG_INT_BOUNDS[max_key]
+        if min_key in updates:
+            min_val = max(lo_min, min(hi_min, int(updates[min_key])))
+            setattr(cur_cfg, min_key, min_val)
+            if getattr(cur_cfg, max_key) < min_val:
+                setattr(cur_cfg, max_key, min_val)
+        if max_key in updates:
+            cur_min = int(getattr(cur_cfg, min_key))
+            max_val = max(max(cur_min, lo_max), min(hi_max, int(updates[max_key])))
+            setattr(cur_cfg, max_key, max_val)
 
-        for simple_bool in (
-            "auto_enabled",
-            "off_on_lock_sleep",
-            "clamshell_mode_enabled",
-            "als_gate_enabled",
-            "auto_brightness_enabled",
-            "block_remote_unlock",
-            "auto_lan_only",
-            "display_auto_brightness_enabled",
-            "display_gamma_fallback",
-            "group_sync_enabled",
-        ):
-            if simple_bool in updates:
-                setattr(cur_cfg, simple_bool, bool(updates[simple_bool]))
-
-        if "bright_lux_threshold" in updates:
-            val = max(10.0, min(2000.0, float(updates["bright_lux_threshold"])))
-            cur_cfg.bright_lux_threshold = round(val, 1)
-        if "min_brightness" in updates:
-            cur_cfg.min_brightness = max(1, min(100, int(updates["min_brightness"])))
-            if cur_cfg.max_brightness < cur_cfg.min_brightness:
-                cur_cfg.max_brightness = cur_cfg.min_brightness
-        if "max_brightness" in updates:
-            cur_cfg.max_brightness = max(cur_cfg.min_brightness, min(100, int(updates["max_brightness"])))
-        if "display_min_brightness" in updates:
-            cur_cfg.display_min_brightness = max(0, min(100, int(updates["display_min_brightness"])))
-            if cur_cfg.display_max_brightness < cur_cfg.display_min_brightness:
-                cur_cfg.display_max_brightness = cur_cfg.display_min_brightness
-        if "display_max_brightness" in updates:
-            cur_cfg.display_max_brightness = max(
-                cur_cfg.display_min_brightness, min(100, int(updates["display_max_brightness"]))
-            )
-        if "display_max_lux" in updates:
-            cur_cfg.display_max_lux = round(max(30.0, min(2000.0, float(updates["display_max_lux"]))), 1)
-        if "display_brightness_deadband" in updates:
-            cur_cfg.display_brightness_deadband = max(1, min(30, int(updates["display_brightness_deadband"])))
+    def _apply_language_and_theme_updates(self, cur_cfg: Any, updates: dict[str, Any]) -> None:
         if "ui_theme" in updates:
             theme = str(updates["ui_theme"]).strip().lower()
             if theme in ("auto", "light", "dark"):
@@ -199,36 +181,31 @@ class DaemonRuntime:
                         item["model_label"] = self.env.format_device_model(
                             item.get("model"), item.get("name"), lang=cur_lang
                         )
+
+    def _apply_lighting_and_ui_updates(self, cur_cfg: Any, updates: dict[str, Any]) -> None:
+        for simple_bool in SIMPLE_BOOL_CONFIG_KEYS:
+            if simple_bool in updates:
+                setattr(cur_cfg, simple_bool, bool(updates[simple_bool]))
+
+        if "bright_lux_threshold" in updates:
+            cur_cfg.bright_lux_threshold = round(max(10.0, min(2000.0, float(updates["bright_lux_threshold"]))), 1)
+        self._apply_brightness_pair(cur_cfg, updates, "min_brightness", "max_brightness")
+        self._apply_brightness_pair(cur_cfg, updates, "display_min_brightness", "display_max_brightness")
+        if "display_max_lux" in updates:
+            cur_cfg.display_max_lux = round(max(30.0, min(2000.0, float(updates["display_max_lux"]))), 1)
+        if "display_brightness_deadband" in updates:
+            cur_cfg.display_brightness_deadband = max(1, min(30, int(updates["display_brightness_deadband"])))
+        self._apply_language_and_theme_updates(cur_cfg, updates)
         if "group_devices" in updates and isinstance(updates["group_devices"], list):
             cur_cfg.group_devices = self.controller.resolve_group_members_payload(
                 updates["group_devices"], existing_members=cur_cfg.group_devices
             )
 
-        for ble_bool_key in (
-            "ble_enabled",
-            "ble_paused",
-            "ble_light_sync_enabled",
-            "ble_auto_unlock_enabled",
-            "ble_auto_lock_enabled",
-            "ble_wake_on_proximity",
-            "ble_wake_without_unlocking",
-            "ble_pause_now_playing",
-            "ble_use_screensaver",
-            "ble_sleep_display_on_lock",
-            "ble_passive_mode",
-            "ble_notify_on_lock",
-            "ble_run_event_script",
-            "ble_migrated_from_bleunlock",
-        ):
+    def _apply_ble_config_updates(self, cur_cfg: Any, updates: dict[str, Any]) -> None:
+        for ble_bool_key in BLE_BOOL_CONFIG_KEYS:
             if ble_bool_key in updates:
                 setattr(cur_cfg, ble_bool_key, bool(updates[ble_bool_key]))
-
-        for opt_str_key in (
-            "ble_device_uuid",
-            "ble_device_name",
-            "ble_backup_device_uuid",
-            "ble_backup_device_name",
-        ):
+        for opt_str_key in BLE_OPTIONAL_STR_CONFIG_KEYS:
             if opt_str_key in updates:
                 raw_s = updates[opt_str_key]
                 setattr(cur_cfg, opt_str_key, str(raw_s).strip() if raw_s else None)
@@ -247,12 +224,14 @@ class DaemonRuntime:
                             "Backup device cannot be the same as the primary device",
                         )
                     )
+        unlock_lo, unlock_hi = CONFIG_INT_BOUNDS["ble_unlock_rssi"]
+        lock_lo, lock_hi = CONFIG_INT_BOUNDS["ble_lock_rssi"]
         if "ble_unlock_rssi" in updates:
-            cur_cfg.ble_unlock_rssi = max(-95, min(-30, int(updates["ble_unlock_rssi"])))
+            cur_cfg.ble_unlock_rssi = max(unlock_lo, min(unlock_hi, int(updates["ble_unlock_rssi"])))
             if cur_cfg.ble_lock_rssi > cur_cfg.ble_unlock_rssi and "ble_lock_rssi" not in updates:
                 cur_cfg.ble_lock_rssi = cur_cfg.ble_unlock_rssi
         if "ble_lock_rssi" in updates:
-            req_lock = max(-95, min(-30, int(updates["ble_lock_rssi"])))
+            req_lock = max(lock_lo, min(lock_hi, int(updates["ble_lock_rssi"])))
             if req_lock > cur_cfg.ble_unlock_rssi:
                 err_lang = self.env.resolve_language(cur_cfg.language)
                 raise ValueError(
@@ -263,73 +242,22 @@ class DaemonRuntime:
                     )
                 )
             cur_cfg.ble_lock_rssi = req_lock
-        if "ble_approach_delay" in updates:
-            cur_cfg.ble_approach_delay = max(0, min(30, int(updates["ble_approach_delay"])))
-        if "ble_lock_delay" in updates:
-            cur_cfg.ble_lock_delay = max(1, min(600, int(updates["ble_lock_delay"])))
-        if "ble_signal_timeout" in updates:
-            cur_cfg.ble_signal_timeout = max(10, min(1800, int(updates["ble_signal_timeout"])))
-        if "ble_scan_min_rssi" in updates:
-            cur_cfg.ble_scan_min_rssi = max(-100, min(-30, int(updates["ble_scan_min_rssi"])))
 
-        for wellness_bool_key in (
-            "cue_daytime_glow_enabled",
-            "break_enabled",
-            "focus_light_enabled",
-            "focus_auto_rest",
-            "focus_auto_cycle",
-            "menubar_show_focus_timer",
-            "rhythm_enabled",
-            "menubar_show_min_battery",
-            "wireless_hud_enabled",
-            "wireless_low_battery_enabled",
-        ):
+    def _apply_scalar_config_updates(self, cur_cfg: Any, updates: dict[str, Any]) -> None:
+        for wellness_bool_key in WELLNESS_BOOL_CONFIG_KEYS:
             if wellness_bool_key in updates:
                 setattr(cur_cfg, wellness_bool_key, bool(updates[wellness_bool_key]))
-
-        for wellness_int_key, lo, hi in (
-            ("seated_hid_idle_seconds", 60, 3600),
-            ("break_interval_minutes", 5, 180),
-            ("break_duration_seconds", 20, 300),
-            ("break_natural_reset_minutes", 1, 60),
-            ("break_warm_ct", 2000, 6500),
-            ("focus_default_minutes", 5, 240),
-            ("focus_target_ct", 2700, 6500),
-            ("focus_rest_minutes", 1, 30),
-            ("focus_away_suspend_minutes", 5, 240),
-            ("rhythm_morning_ct", 2700, 6500),
-            ("rhythm_afternoon_ct", 2700, 6500),
-            ("rhythm_evening_ct", 2500, 6500),
-            ("rhythm_night_ct", 2500, 5000),
-            ("rhythm_morning_cap", 10, 100),
-            ("rhythm_afternoon_cap", 10, 100),
-            ("rhythm_evening_cap", 10, 100),
-            ("rhythm_night_start_cap", 10, 100),
-            ("rhythm_night_min_cap", 10, 100),
-            ("rhythm_grace_minutes", 5, 720),
-            ("wireless_low_battery_threshold", 5, 50),
-            ("wireless_poll_minutes", 1, 30),
-        ):
-            if wellness_int_key in updates:
-                setattr(cur_cfg, wellness_int_key, max(lo, min(hi, int(updates[wellness_int_key]))))
-
-        for rhythm_time_key in (
-            "rhythm_morning_start",
-            "rhythm_afternoon_start",
-            "rhythm_evening_start",
-            "rhythm_night_start",
-            "rhythm_night_end",
-        ):
+        for int_key in DIRECT_INT_CONFIG_UPDATE_KEYS:
+            if int_key in updates:
+                lo, hi = CONFIG_INT_BOUNDS[int_key]
+                setattr(cur_cfg, int_key, max(lo, min(hi, int(updates[int_key]))))
+        for rhythm_time_key in RHYTHM_TIME_CONFIG_KEYS:
             if rhythm_time_key in updates:
                 setattr(cur_cfg, rhythm_time_key, str(updates[rhythm_time_key]).strip())
 
-        self.env.save_config(cur_cfg)
-        clamshell_off_closed = updates.get("clamshell_mode_enabled") is False and self.env.is_clamshell_closed()
-        if self.ble_manager is not None:
-            self.ble_manager.apply_config(cur_cfg)
-        if self.wireless_coord is not None:
-            self.wireless_coord.update_config(cur_cfg)
-
+    def _sync_runtime_after_config_update(
+        self, cur_cfg: Any, updates: dict[str, Any], clamshell_off_closed: bool
+    ) -> None:
         with self.lock:
             self.state["config"] = cur_cfg
             self.engine.auto_enabled = cur_cfg.auto_enabled
@@ -365,6 +293,31 @@ class DaemonRuntime:
             for key in ("display_auto_brightness_enabled", "display_gamma_fallback")
         ):
             self.display_controller.restore_gamma()
+
+    def apply_config_updates(self, updates: dict[str, Any]) -> Any:
+        with self.lock:
+            base_cfg = self.state["config"]
+        req_lang = updates.get("language")
+        cfg_lang = (
+            req_lang
+            if isinstance(req_lang, str) and req_lang.strip().lower() in ("auto", "zh", "en")
+            else base_cfg.language
+        )
+        self.env.validate_config_values(updates, lang=self.env.resolve_language(cfg_lang))
+        cur_cfg = replace(base_cfg)
+
+        self._apply_lighting_and_ui_updates(cur_cfg, updates)
+        self._apply_ble_config_updates(cur_cfg, updates)
+        self._apply_scalar_config_updates(cur_cfg, updates)
+
+        self.env.save_config(cur_cfg)
+        clamshell_off_closed = updates.get("clamshell_mode_enabled") is False and self.env.is_clamshell_closed()
+        if self.ble_manager is not None:
+            self.ble_manager.apply_config(cur_cfg)
+        if self.wireless_coord is not None:
+            self.wireless_coord.update_config(cur_cfg)
+
+        self._sync_runtime_after_config_update(cur_cfg, updates, clamshell_off_closed)
         return cur_cfg
 
     def sync_display_to_ambient(
@@ -1766,6 +1719,12 @@ class DaemonRuntime:
                     self.state["last_lan_route_ip"] = route_ip
 
         wellness_changed = self.step_wellness()
+        if self.ble_manager is not None:
+            if self.ble_manager.poll_away_lock_guard(
+                now_mono=now_loop,
+                remote_active_checker=self.env.is_remote_session_active,
+            ):
+                self.schedule_ui_refresh()
         self.maybe_poll_ambient_brightness()
 
         wireless_interval = max(60.0, float(cur_cfg_loop.wireless_poll_minutes) * 60.0)

@@ -1,3 +1,16 @@
+# Lumi 1.7.0
+
+- **离开后定时巡检锁屏（Away Lock Guard）**：
+  - 新增 `ble_away_lock_guard_enabled` 与 `ble_away_lock_guard_interval_minutes`（可选 `5m` / `10m` / `15m` / `30m`，默认 `5m`）及配套控制台「感应」页开关与中英文文案：设备离席期间按设定间隔巡检屏幕是否仍处于未锁定状态并自动补锁（活跃远控会话期间自动暂缓）。
+- **双设备容灾接管与 Apple Watch 充电离开联动**：
+  - 原生蓝牙层 `LumiBLEBridge.swift` 与 `ble_proximity.py` 新增 Continuity 复核脉冲（`scheduleContinuityVerifyBurst`）、手表充电/离腕时备设备离开锁屏联动（`triggerBackupDepartureLockIfWatchCharging`）、主设备控场期间备设备离开处理，以及主设备丢失后结合本地活跃度与备设备状态的容灾切换与通知。
+- **局域网灯具 IP 自动重发现与回写**：
+  - `controller.py` 在控制组/成员灯具失联时新增 `_rediscover_member_ip` 与 `_persist_member_local_ip`，自动重新发现新 IP 并持久化至配置。
+- **配置校验单一事实源与可观测性收敛**：
+  - `config.py` 抽离 `CONFIG_INT_BOUNDS`、`CONFIG_FLOAT_BOUNDS` 与 `SIMPLE_BOOL_CONFIG_KEYS` 供配置校验与运行时热更新共用；消除多处静默 `except: pass`，统一补充 debug/warning 日志。
+- **回归测试补强**：
+  - 在 `tests/test_ble_integration.py`、`tests/test_display_ct_sync.py`、`tests/test_quality_hardening.py` 及 `tests/e2e/mock_ui_server.py` 补充离席巡检、双设备容灾及 IP 重发现回归测试。
+
 # Lumi 1.6.0
 
 - **笔记本合盖模式、离网解锁门控与主副灯同步修复**：

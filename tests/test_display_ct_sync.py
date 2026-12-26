@@ -18,7 +18,7 @@ from lightbar_proximity.ambient import (
 )
 from lightbar_proximity.config import AppConfig
 from lightbar_proximity.controller import MijiaLightController
-from lightbar_proximity.local_miio import MiIOTimeoutError
+from lightbar_proximity.local_miio import MiIOHandshakeTimeoutError, MiIOTimeoutError
 
 _TOKEN = "b" * 32
 
@@ -212,6 +212,62 @@ class GroupColorTempControllerTests(unittest.TestCase):
         self.assertEqual(self.ctrl.set_group_members_color_temp(self.cfg, 4000), [])
         self.cfg.group_devices = [self._member("900", model="test.light.desk", spec_type="urn:desk")]
         self.assertEqual(self.ctrl.set_group_members_color_temp(self.cfg, None), [])
+
+    def test_member_dhcp_ip_change_auto_rediscovers_and_persists(self):
+        member = self._member(
+            "302",
+            model="yeelink.light.lamp9",
+            spec_type="urn:lamp9",
+            lan_protocol="miio_legacy",
+            local_ip="198.51.100.50",
+        )
+        self.cfg.group_devices = [member]
+        self.cfg.light_groups = [
+            {
+                "id": "grp_default",
+                "name": "桌面灯光组",
+                "sync_with_primary": True,
+                "include_primary": True,
+                "members": [dict(member)],
+            }
+        ]
+
+        def _legacy_ct(ip, *_args, **_kwargs):
+            if ip == "198.51.100.50":
+                raise MiIOHandshakeTimeoutError("连接局域网挂灯握手超时")
+            return ["ok"]
+
+        def _legacy_power(ip, *_args, **_kwargs):
+            if ip == "198.51.100.50":
+                raise MiIOHandshakeTimeoutError("连接局域网挂灯握手超时")
+            return ["ok"]
+
+        self.ctrl.lan_client.set_legacy_color_temp.side_effect = _legacy_ct
+        self.ctrl.lan_client.set_legacy_power.side_effect = _legacy_power
+
+        with patch(
+            "lightbar_proximity.controller.discover_device_ip",
+            return_value={302: ("198.51.100.99", 421211)},
+        ) as mock_disc:
+            ct_res = self.ctrl.set_group_members_color_temp(self.cfg, 3500, allow_cloud=False)
+            self.assertEqual(len(ct_res), 1)
+            self.assertTrue(ct_res[0]["ok"])
+            self.assertEqual(ct_res[0]["channel"], "lan")
+            self.assertEqual(self.cfg.group_devices[0]["local_ip"], "198.51.100.99")
+            self.assertEqual(self.cfg.light_groups[0]["members"][0]["local_ip"], "198.51.100.99")
+            saved = json.loads((Path(self.tmp.name) / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["group_devices"][0]["local_ip"], "198.51.100.99")
+            self.assertEqual(saved["light_groups"][0]["members"][0]["local_ip"], "198.51.100.99")
+            mock_disc.assert_called_once()
+
+            # Reset member IP in-memory to verify power sync also rediscovers when stale
+            self.ctrl.clear_lan_unreachable_backoff()
+            self.cfg.group_devices[0]["local_ip"] = "198.51.100.50"
+            pw_res = self.ctrl.set_group_members_power(self.cfg, True, allow_cloud=False)
+            self.assertEqual(len(pw_res), 1)
+            self.assertTrue(pw_res[0]["ok"])
+            self.assertEqual(pw_res[0]["channel"], "lan")
+            self.assertEqual(self.cfg.group_devices[0]["local_ip"], "198.51.100.99")
 
     def test_virtual_mijia_group_without_ct_spec_fans_out_to_sub_lights(self):
         # mijia-group2 virtual groups expose only on/brightness; their CT-capable sub-lights must still follow.

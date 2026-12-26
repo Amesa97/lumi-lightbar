@@ -563,6 +563,8 @@ class MockLumiBackend:
                     "light_sync_enabled": bool(self.cfg.ble_light_sync_enabled),
                     "auto_unlock_enabled": bool(self.cfg.ble_auto_unlock_enabled),
                     "auto_lock_enabled": bool(self.cfg.ble_auto_lock_enabled),
+                    "away_lock_guard_enabled": bool(self.cfg.ble_away_lock_guard_enabled),
+                    "away_lock_guard_interval_minutes": int(self.cfg.ble_away_lock_guard_interval_minutes),
                     "wake_on_proximity": bool(self.cfg.ble_wake_on_proximity),
                     "wake_without_unlocking": bool(self.cfg.ble_wake_without_unlocking),
                     "pause_now_playing": bool(self.cfg.ble_pause_now_playing),

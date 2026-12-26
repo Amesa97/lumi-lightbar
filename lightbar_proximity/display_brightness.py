@@ -219,8 +219,8 @@ class _NativeDisplayBridge:
                 if num is not None:
                     name = str(scr.localizedName()) if hasattr(scr, "localizedName") else "外接显示器"
                     mapping[int(num)] = name
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("读取外接显示器名称列表失败: %s", exc)
         return mapping
 
     def list_external_displays(self) -> list[ExternalDisplayInfo]:
@@ -280,8 +280,8 @@ class _NativeDisplayBridge:
             rc = int(self._ds.DisplayServicesGetBrightness(display_id, ctypes.byref(val)))
             if rc == 0 and 0.0 <= val.value <= 1.0:
                 return float(val.value)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("读取 DisplayServices 亮度失败 (display_id=%s): %s", display_id, exc)
         return None
 
     def _find_external_av_services(self) -> list[tuple[int, int]]:

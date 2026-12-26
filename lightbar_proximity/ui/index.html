@@ -687,6 +687,28 @@
                   </label>
                 </div>
 
+                <div class="rule-row stack-row">
+                  <div class="perm-line full-width">
+                    <div class="rule-copy">
+                      <div class="rule-title" data-i18n="ble_away_guard_title">离开后定时巡检锁屏</div>
+                      <div class="rule-desc" data-i18n="ble_away_guard_desc">设备不在时按间隔检测屏幕是否未锁屏并自动补锁（活跃远控期间暂缓）</div>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="bleAwayLockGuardSwitch">
+                      <span class="switch-ui"></span>
+                    </label>
+                  </div>
+                  <div class="perm-line full-width" id="bleAwayLockGuardIntervalRow" hidden>
+                    <span class="rule-desc" data-i18n="ble_away_guard_interval_label">巡检间隔</span>
+                    <div class="chip-row" id="bleAwayLockGuardIntervalChips">
+                      <button type="button" class="chip-btn" data-val="5">5m</button>
+                      <button type="button" class="chip-btn" data-val="10">10m</button>
+                      <button type="button" class="chip-btn" data-val="15">15m</button>
+                      <button type="button" class="chip-btn" data-val="30">30m</button>
+                    </div>
+                  </div>
+                </div>
+
                 <div class="rule-row">
                   <div class="rule-copy">
                     <div class="rule-title" data-i18n="ble_light_sync_title">靠近／离开时联动桌面灯光</div>

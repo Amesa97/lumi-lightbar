@@ -1774,6 +1774,15 @@
     $("bleWakeSwitch").checked = !!ble.wake_on_proximity;
     $("bleAutoUnlockSwitch").checked = !!ble.auto_unlock_enabled;
     $("bleAutoLockSwitch").checked = !!ble.auto_lock_enabled;
+    var guardEnabled = !!ble.away_lock_guard_enabled;
+    $("bleAwayLockGuardSwitch").checked = guardEnabled;
+    $("bleAwayLockGuardIntervalRow").hidden = !guardEnabled;
+    document.querySelectorAll("#bleAwayLockGuardIntervalChips [data-val]").forEach(function (b) {
+      b.classList.toggle(
+        "active",
+        Number(b.getAttribute("data-val")) === Number(ble.away_lock_guard_interval_minutes || 5)
+      );
+    });
     $("bleLightSyncSwitch").checked = !!ble.light_sync_enabled;
 
     var count = Array.isArray(ble.discovered_devices) ? ble.discovered_devices.length : 0;
@@ -3470,6 +3479,14 @@
     });
     $("bleAutoLockSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_auto_lock_enabled: e.target.checked });
+    });
+    $("bleAwayLockGuardSwitch").addEventListener("change", function (e) {
+      saveConfig({ ble_away_lock_guard_enabled: e.target.checked });
+    });
+    document.querySelectorAll("#bleAwayLockGuardIntervalChips [data-val]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        saveConfig({ ble_away_lock_guard_interval_minutes: Number(b.getAttribute("data-val")) });
+      });
     });
     $("bleLightSyncSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_light_sync_enabled: e.target.checked });

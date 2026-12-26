@@ -9,8 +9,9 @@ import logging
 import os
 import socket
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 from .config import SOCKET_PATH
 
@@ -60,11 +61,12 @@ class UnixSocketServer:
 
     def _serve_loop(self) -> None:
         listener = self._sock
-        assert listener is not None
+        if listener is None:
+            return
         while not self._stop_event.is_set():
             try:
                 conn, _ = listener.accept()
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 break

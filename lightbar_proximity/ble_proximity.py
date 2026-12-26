@@ -15,12 +15,13 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from .ambient import is_clamshell_closed
 from .config import AppConfig, resolve_language
-from .system_state import is_screen_locked
+from .system_state import get_hid_idle_seconds, is_remote_session_active, is_screen_locked
 
 logger = logging.getLogger(__name__)
 
@@ -346,6 +347,7 @@ class BLEProximityManager:
     VERIFY_UNLOCK_TIMEOUT = 3.5
     WAKE_RECOVERY_DELAY = 1.0
     PASSWORD_READABLE_RECHECK_SECONDS = 30.0
+    PRIMARY_LOST_FAILOVER_MAX_HID_IDLE_SECONDS = 20.0
 
     def __init__(
         self,
@@ -354,11 +356,15 @@ class BLEProximityManager:
         state_change_callback: Optional[Callable[[], None]] = None,
         backend: Optional[Any] = None,
         notify_callback: Optional[Callable[[str, str], None]] = None,
+        hid_idle_getter: Optional[Callable[[], float]] = None,
+        remote_active_checker: Optional[Callable[[], bool]] = None,
     ) -> None:
         self._get_config = config_getter
         self._emit_light_event = light_event_callback
         self._notify_state_change = state_change_callback
         self._notify_user = notify_callback
+        self._get_hid_idle_seconds = hid_idle_getter or get_hid_idle_seconds
+        self._is_remote_session_active = remote_active_checker or is_remote_session_active
         self._lock = threading.RLock()
 
         if backend is not None:
@@ -393,6 +399,8 @@ class BLEProximityManager:
         self._unlock_generation: int = 0
         self._last_unlock_trigger_role: str = ""
         self._last_logged_primary_c10_hex: Optional[str] = None
+        self._away_guard_anchor_mono: Optional[float] = None
+        self._away_guard_skipped_remote: bool = False
         # 钥匙串可读性缓存（None = 需要重新检查）
         self._pw_readable_cache: Optional[bool] = None
         self._pw_readable_checked_mono: float = -999.0
@@ -426,8 +434,11 @@ class BLEProximityManager:
             if device_changed or not c.ble_enabled or c.ble_paused:
                 self._cancel_wake_retry_locked()
                 self._cancel_unlock_timers_locked()
+                self._reset_away_guard_locked()
             elif not c.ble_auto_unlock_enabled:
                 self._cancel_unlock_timers_locked()
+            if not c.ble_away_lock_guard_enabled:
+                self._reset_away_guard_locked()
             if not c.ble_wake_on_proximity:
                 self._cancel_wake_retry_locked()
         self.backend.configure(payload)
@@ -611,6 +622,7 @@ class BLEProximityManager:
             self.system_asleep = True
             self._cancel_wake_retry_locked()
             self._cancel_unlock_timers_locked()
+            self._reset_away_guard_locked()
         self._notify_ui()
 
     def on_system_wake(self) -> None:
@@ -619,6 +631,7 @@ class BLEProximityManager:
                 return
             with self._lock:
                 self.system_asleep = False
+                self._reset_away_guard_locked()
             self.apply_config()
             self._schedule_try_unlock_if_eligible()
             self._notify_ui()
@@ -639,6 +652,7 @@ class BLEProximityManager:
         with self._lock:
             if self.unlock_exec_status == "verified_unlocked":
                 self.unlock_exec_status = "idle"
+            self._reset_away_guard_locked()
         self._notify_backend_screen_locked()
         self._notify_ui()
 
@@ -754,6 +768,11 @@ class BLEProximityManager:
                     "BLE primary confirmed during unlock grace window, switching session role=%s",
                     sess_role or "primary",
                 )
+            elif reason == "primary_lost":
+                logger.info(
+                    "BLE primary lost while active at desk, switching session role=%s",
+                    sess_role or "backup",
+                )
             self._notify_ui()
             return
 
@@ -799,6 +818,8 @@ class BLEProximityManager:
             return
 
         if presence:
+            with self._lock:
+                self._reset_away_guard_locked()
             if c.ble_paused:
                 return
             if self._is_clamshell_blocked(c):
@@ -828,6 +849,9 @@ class BLEProximityManager:
         if c.ble_paused:
             return
 
+        if self._try_failover_to_backup_on_primary_lost(c, reason=reason, device_role=device_role):
+            return
+
         # 1) 离开时联动关灯
         if c.ble_light_sync_enabled:
             light_ev = "ble_lost" if reason in ("lost", "timeout") else "ble_away"
@@ -835,20 +859,141 @@ class BLEProximityManager:
 
         # 2) 离开时自动锁屏
         if c.ble_auto_lock_enabled and not self.backend.is_screen_locked():
-            if c.ble_pause_now_playing:
-                self.backend.pause_media_if_playing()
-            locked_ok = self.backend.lock_screen(
-                use_screensaver=bool(c.ble_use_screensaver),
-                sleep_display=bool(c.ble_sleep_display_on_lock),
+            self._perform_auto_lock(c, reason=reason, rssi=rssi)
+
+    def _reset_away_guard_locked(self) -> None:
+        self._away_guard_anchor_mono = None
+        self._away_guard_skipped_remote = False
+
+    def _perform_auto_lock(
+        self,
+        cfg: AppConfig,
+        *,
+        reason: str,
+        rssi: Optional[int],
+        script_arg: Optional[str] = None,
+    ) -> bool:
+        if cfg.ble_pause_now_playing:
+            self.backend.pause_media_if_playing()
+        locked_ok = bool(
+            self.backend.lock_screen(
+                use_screensaver=bool(cfg.ble_use_screensaver),
+                sleep_display=bool(cfg.ble_sleep_display_on_lock),
             )
-            if locked_ok:
-                self._notify_backend_screen_locked()
+        )
+        if locked_ok:
+            self._notify_backend_screen_locked()
+            with self._lock:
+                self.last_auto_lock_time = time.strftime("%H:%M:%S")
+                self.last_auto_lock_reason = reason
+                self._reset_away_guard_locked()
+            if cfg.ble_notify_on_lock and self._notify_user is not None:
+                self._send_lock_notification(reason, lang=cfg.language)
+            self._maybe_run_user_script(script_arg or reason, rssi)
+        return locked_ok
+
+    def poll_away_lock_guard(
+        self,
+        *,
+        now_mono: Optional[float] = None,
+        remote_active_checker: Optional[Callable[[], bool]] = None,
+    ) -> bool:
+        """设备离开期间按设定间隔检查屏幕是否未锁屏，必要时自动补锁（活跃远控期间暂缓）。"""
+        c = self._get_config()
+        with self._lock:
+            stopped_or_asleep = self._stopped or self.system_asleep
+        if (
+            stopped_or_asleep
+            or not self.backend.available
+            or not c.ble_enabled
+            or c.ble_paused
+            or not c.has_ble_device()
+            or not c.ble_away_lock_guard_enabled
+        ):
+            with self._lock:
+                self._reset_away_guard_locked()
+            return False
+
+        snap = self.backend.get_snapshot()
+        bt_state = str(snap.get("bluetooth_state") or "unknown")
+        bt_auth = str(snap.get("bluetooth_auth") or "notDetermined")
+        bt_ok = (
+            bt_state == "poweredOn"
+            and bt_auth not in ("denied", "restricted")
+            and bool(snap.get("bluetooth_authorized", True))
+        )
+        if not bt_ok:
+            with self._lock:
+                self._reset_away_guard_locked()
+            return False
+
+        nearby_confirmed = bool(snap.get("signal_detected") and snap.get("presence"))
+        if nearby_confirmed or self.backend.is_screen_locked():
+            with self._lock:
+                self._reset_away_guard_locked()
+            return False
+
+        now = time.monotonic() if now_mono is None else float(now_mono)
+        interval_sec = max(60.0, float(int(c.ble_away_lock_guard_interval_minutes or 5)) * 60.0)
+        with self._lock:
+            if self._away_guard_anchor_mono is None:
+                self._away_guard_anchor_mono = now
+                return False
+            if (now - self._away_guard_anchor_mono) < interval_sec:
+                return False
+
+        if remote_active_checker is not None:
+            remote_active = False
+            try:
+                remote_active = bool(remote_active_checker())
+            except Exception as exc:
+                logger.debug("离开后定时锁屏巡检：检测远程会话失败: %s", exc)
+            if remote_active:
                 with self._lock:
-                    self.last_auto_lock_time = time.strftime("%H:%M:%S")
-                    self.last_auto_lock_reason = reason
-                if c.ble_notify_on_lock and self._notify_user is not None:
-                    self._send_lock_notification(reason, lang=c.language)
-                self._maybe_run_user_script(reason, rssi)
+                    should_log = not self._away_guard_skipped_remote
+                    self._away_guard_skipped_remote = True
+                    self._away_guard_anchor_mono = now
+                if should_log:
+                    logger.info("离开后定时锁屏巡检：检测到活跃远程控制会话，暂缓锁屏")
+                return False
+
+        c2 = self._get_config()
+        snap2 = self.backend.get_snapshot()
+        with self._lock:
+            stopped_or_asleep2 = self._stopped or self.system_asleep
+        bt_state2 = str(snap2.get("bluetooth_state") or "unknown")
+        bt_auth2 = str(snap2.get("bluetooth_auth") or "notDetermined")
+        bt_ok2 = (
+            bt_state2 == "poweredOn"
+            and bt_auth2 not in ("denied", "restricted")
+            and bool(snap2.get("bluetooth_authorized", True))
+        )
+        if (
+            stopped_or_asleep2
+            or not c2.ble_enabled
+            or c2.ble_paused
+            or not c2.has_ble_device()
+            or not c2.ble_away_lock_guard_enabled
+            or not bt_ok2
+            or bool(snap2.get("signal_detected") and snap2.get("presence"))
+            or self.backend.is_screen_locked()
+        ):
+            with self._lock:
+                self._reset_away_guard_locked()
+            return False
+
+        locked_ok = self._perform_auto_lock(c2, reason="away_guard", rssi=None, script_arg="away")
+        if locked_ok:
+            logger.info(
+                "离开后定时锁屏巡检：设备已离开超过 %d 分钟且屏幕未锁定，已自动锁屏",
+                int(c2.ble_away_lock_guard_interval_minutes or 5),
+            )
+            self._notify_ui()
+            return True
+
+        with self._lock:
+            self._away_guard_anchor_mono = now
+        return False
 
     def _start_wake_display_with_retries(self) -> None:
         self.backend.wake_display()
@@ -1064,15 +1209,120 @@ class BLEProximityManager:
             return
         is_en = str(lang).lower().startswith("en")
         if is_en:
-            subtitle = "Signal Lost" if reason == "lost" else "Device Away"
-            body = "Screen locked automatically by Lumi"
+            if reason == "away_guard":
+                subtitle = "Unlocked While Away"
+                body = "Screen locked by Lumi periodic privacy check"
+            else:
+                subtitle = "Signal Lost" if reason == "lost" else "Device Away"
+                body = "Screen locked automatically by Lumi"
         else:
-            subtitle = "蓝牙信号丢失" if reason == "lost" else "设备已离开范围"
-            body = "Lumi 已自动锁定屏幕"
+            if reason == "away_guard":
+                subtitle = "离开后仍未锁屏"
+                body = "Lumi 定时巡检已自动锁定屏幕"
+            else:
+                subtitle = "蓝牙信号丢失" if reason == "lost" else "设备已离开范围"
+                body = "Lumi 已自动锁定屏幕"
         try:
             self._notify_user(subtitle, body)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("发送锁屏通知失败: %s", exc)
+
+    def _is_backup_present_at_desk(self, cfg: AppConfig, snap: dict[str, Any]) -> Optional[int]:
+        backup_st = snap.get("backup_status")
+        if not isinstance(backup_st, dict) or not backup_st.get("signal_detected"):
+            return None
+        est = backup_st.get("estimated_rssi")
+        if type(est) is bool or not isinstance(est, (int, float)):
+            return None
+        est_int = int(est)
+        effective_lock_rssi = min(int(cfg.ble_lock_rssi), int(cfg.ble_unlock_rssi))
+        if est_int < effective_lock_rssi:
+            return None
+        last_seen = backup_st.get("last_seen_at")
+        if type(last_seen) is not bool and isinstance(last_seen, (int, float)):
+            max_age = 15.0 if backup_st.get("nearby") else 10.0
+            if (time.time() - float(last_seen)) > max_age:
+                return None
+        return est_int
+
+    def _is_local_user_active_for_failover(self, cfg: AppConfig) -> Optional[float]:
+        sig_timeout = max(10.0, float(int(cfg.ble_signal_timeout or 60)))
+        max_idle = min(self.PRIMARY_LOST_FAILOVER_MAX_HID_IDLE_SECONDS, max(5.0, sig_timeout * 0.4))
+        try:
+            hid_idle = float(self._get_hid_idle_seconds())
+        except Exception as exc:
+            logger.debug("主设备失联接管判定：读取 HID 空闲秒数失败: %s", exc)
+            return None
+        if not (0.0 <= hid_idle < max_idle):
+            return None
+        try:
+            if bool(self._is_remote_session_active()):
+                return None
+        except Exception as exc:
+            logger.debug("主设备失联接管判定：检测远程会话失败: %s", exc)
+            return None
+        return hid_idle
+
+    def _try_failover_to_backup_on_primary_lost(
+        self, cfg: AppConfig, *, reason: str, device_role: str
+    ) -> bool:
+        if reason not in ("lost", "timeout") or device_role != "primary":
+            return False
+        if not (cfg.ble_device_uuid and cfg.ble_backup_device_uuid):
+            return False
+        with self._lock:
+            if self.system_asleep or self.display_asleep:
+                return False
+        if self.backend.is_screen_locked():
+            return False
+
+        snap = self.backend.get_snapshot()
+        bt_state = str(snap.get("bluetooth_state") or "unknown")
+        bt_auth = str(snap.get("bluetooth_auth") or "notDetermined")
+        if (
+            bt_state != "poweredOn"
+            or bt_auth in ("denied", "restricted")
+            or not bool(snap.get("bluetooth_authorized", True))
+            or bool(snap.get("manual_primary_override"))
+        ):
+            return False
+
+        backup_rssi = self._is_backup_present_at_desk(cfg, snap)
+        if backup_rssi is None:
+            return False
+        hid_idle = self._is_local_user_active_for_failover(cfg)
+        if hid_idle is None:
+            return False
+
+        set_role_fn = getattr(self.backend, "set_session_role", None)
+        if not callable(set_role_fn):
+            return False
+        set_role_fn("auto_backup")
+        with self._lock:
+            self._reset_away_guard_locked()
+        logger.info(
+            "主设备信号丢失但检测到本地键鼠活跃(idle=%.1fs)且备用设备在桌前(%d dBm)，已自动切换至备用设备接管",
+            hid_idle,
+            backup_rssi,
+        )
+        if cfg.ble_notify_on_lock and self._notify_user is not None:
+            self._send_failover_notification(lang=cfg.language)
+        return True
+
+    def _send_failover_notification(self, lang: str = "zh") -> None:
+        if self._notify_user is None:
+            return
+        is_en = str(lang).lower().startswith("en")
+        if is_en:
+            subtitle = "Switched to Backup Device"
+            body = "Primary device lost while active; backup device has taken over"
+        else:
+            subtitle = "主设备失联，已切换备用设备"
+            body = "检测到仍在电脑前，已自动改由备用设备接管"
+        try:
+            self._notify_user(subtitle, body)
+        except Exception as exc:
+            logger.debug("发送备用设备接管通知失败: %s", exc)
 
     def _maybe_run_user_script(self, arg: str, rssi: Optional[int]) -> None:
         c = self._get_config()
@@ -1103,8 +1353,8 @@ class BLEProximityManager:
         if self._notify_state_change is not None:
             try:
                 self._notify_state_change()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("通知界面刷新失败: %s", exc)
 
     def get_status(self, screen_locked: Optional[bool] = None) -> dict[str, Any]:
         """构建前端展示所需的完整近场与四阶段状态快照（不含任何敏感凭据）。"""
@@ -1375,6 +1625,8 @@ class BLEProximityManager:
             "light_sync_enabled": bool(c.ble_light_sync_enabled),
             "auto_unlock_enabled": bool(c.ble_auto_unlock_enabled),
             "auto_lock_enabled": bool(c.ble_auto_lock_enabled),
+            "away_lock_guard_enabled": bool(c.ble_away_lock_guard_enabled),
+            "away_lock_guard_interval_minutes": int(c.ble_away_lock_guard_interval_minutes),
             "wake_on_proximity": bool(c.ble_wake_on_proximity),
             "wake_without_unlocking": bool(c.ble_wake_without_unlocking),
             "pause_now_playing": bool(c.ble_pause_now_playing),
@@ -1397,4 +1649,5 @@ class BLEProximityManager:
             self._stopped = True
             self._cancel_wake_retry_locked()
             self._cancel_unlock_timers_locked()
+            self._reset_away_guard_locked()
         self.backend.shutdown()

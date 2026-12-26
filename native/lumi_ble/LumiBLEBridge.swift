@@ -480,7 +480,13 @@ private func parseAppleWatchLockedFlag(fromContinuity10Hex hex: String?) -> Bool
         return nil
     }
     let dataFlags = bytes[3]
-    return (dataFlags & 0x20) != 0 && (dataFlags & 0x80) == 0
+    // Require AuthTag-present bit (0x10) to filter out malformed/zeroed payloads.
+    guard (dataFlags & 0x10) != 0 else {
+        return nil
+    }
+    // Worn & unlocked Watch sets 0x80 (Auto Unlock enabled) and clears 0x20 (locked).
+    // Active charging (0x18) clears 0x80 immediately; locked/finished charging (0x38) sets 0x20 and clears 0x80.
+    return (dataFlags & 0x80) == 0 || (dataFlags & 0x20) != 0
 }
 
 private final class MonitoredSlot {
@@ -517,6 +523,9 @@ private final class MonitoredSlot {
     var watchLockedLastConfirmAt: TimeInterval = 0.0
     var watchLockedConfirmed: Bool = false
     var deskSteadySince: TimeInterval?
+    var lastDeskPresentAt: TimeInterval?
+    var departedFromDeskAt: TimeInterval?
+    var lastAwayReason: String?
 
     init(role: String, uuid: UUID, cachedName: String? = nil) {
         self.role = role
@@ -557,6 +566,7 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
     private var unlockScanBurstTimer: Timer?
     private var continuityScanTimer: Timer?
     private var continuityBurstTimer: Timer?
+    private var continuityVerifyTimer: Timer?
 
     private var scanEmitTimer: Timer?
     private var lastSnapshotAt: TimeInterval = 0.0
@@ -636,8 +646,12 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         slot.watchLockedConfirmCount = 0
         slot.watchLockedLastConfirmAt = 0.0
         slot.watchLockedConfirmed = false
-        if clearManualPrimary && slot === primarySlot {
-            manualPrimaryOverride = false
+        if slot === primarySlot {
+            continuityVerifyTimer?.invalidate()
+            continuityVerifyTimer = nil
+            if clearManualPrimary {
+                manualPrimaryOverride = false
+            }
         }
     }
 
@@ -666,6 +680,9 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         slot.proximityTimer = nil
         slot.proximityDeadline = nil
         slot.isNearby = true
+        slot.lastDeskPresentAt = Date().timeIntervalSince1970
+        slot.departedFromDeskAt = nil
+        slot.lastAwayReason = nil
         if slot.currentEstimatedRSSI == nil, let raw = slot.currentRawRSSI {
             slot.currentEstimatedRSSI = computeEstimatedRSSI(for: slot, rssi: raw)
         }
@@ -720,32 +737,37 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
             slot.watchLockedConfirmCount = 1
             slot.watchLockedLastConfirmAt = now
             slot.watchLockedConfirmed = false
-        } else if (now - slot.watchLockedLastConfirmAt) >= 12.0 {
+            scheduleContinuityVerifyBurst(delay: 5.5)
+        } else if (now - slot.watchLockedLastConfirmAt) >= 5.0 {
             slot.watchLockedConfirmCount += 1
             slot.watchLockedLastConfirmAt = now
         }
         if slot.watchLockedConfirmCount >= 2 {
             slot.watchLockedConfirmed = true
+            continuityVerifyTimer?.invalidate()
+            continuityVerifyTimer = nil
         }
         if slot.watchLockedConfirmed && isDualDeviceConfigured && !manualBackupOverride
             && !manualPrimaryOverride && !isScreenCurrentlyLocked() {
-            if sessionRole == .primary,
-               let bak = backupSlot,
-               isSlotPresentAtDesk(bak, now: now) {
-                cancelPrimaryGraceTimer()
-                sessionRole = .backup
-                autoBackupReason = "primary_watch_locked"
-                promoteSlotNearbyForUnlockedSession(bak)
-                presence = true
-                hasInitialCloseSignal = true
-                refreshAllActiveModeTimers()
-                emitEvent([
-                    "type": "session_role_changed",
-                    "session_device_role": "backup",
-                    "device_role": "backup",
-                    "reason": "primary_watch_locked",
-                    "continuity_10_hex": hex
-                ])
+            if sessionRole == .primary, let bak = backupSlot {
+                if isSlotPresentAtDesk(bak, now: now) {
+                    cancelPrimaryGraceTimer()
+                    sessionRole = .backup
+                    autoBackupReason = "primary_watch_locked"
+                    promoteSlotNearbyForUnlockedSession(bak)
+                    presence = true
+                    hasInitialCloseSignal = true
+                    refreshAllActiveModeTimers()
+                    emitEvent([
+                        "type": "session_role_changed",
+                        "session_device_role": "backup",
+                        "device_role": "backup",
+                        "reason": "primary_watch_locked",
+                        "continuity_10_hex": hex
+                    ])
+                } else if let departedAt = bak.departedFromDeskAt, (now - departedAt) <= 90.0 {
+                    triggerBackupDepartureLockIfWatchCharging(backup: bak, hex: hex, now: now)
+                }
             } else if sessionRole == .backup && autoBackupReason == nil {
                 autoBackupReason = "primary_watch_locked"
                 refreshSnapshot()
@@ -1307,6 +1329,84 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         continuityScanTimer = nil
         continuityBurstTimer?.invalidate()
         continuityBurstTimer = nil
+        continuityVerifyTimer?.invalidate()
+        continuityVerifyTimer = nil
+    }
+
+    private func scheduleContinuityVerifyBurst(delay: TimeInterval = 5.5) {
+        guard continuityVerifyTimer == nil,
+              monitoringEnabled, !passiveMode,
+              isDualDeviceConfigured, !isScreenCurrentlyLocked() else {
+            return
+        }
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.continuityVerifyTimer = nil
+            guard self.monitoringEnabled, !self.passiveMode,
+                  self.isDualDeviceConfigured, !isScreenCurrentlyLocked(),
+                  self.primarySlot?.watchLockedFlag == true,
+                  !(self.primarySlot?.watchLockedConfirmed ?? false) else {
+                return
+            }
+            self.startContinuityScanBurst(duration: 1.5)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        continuityVerifyTimer = timer
+    }
+
+    private func triggerBackupDepartureLockIfWatchCharging(backup bak: MonitoredSlot, hex: String?, now: TimeInterval) {
+        let awayReason = bak.lastAwayReason ?? "away"
+        bak.departedFromDeskAt = nil
+        bak.lastAwayReason = nil
+        cancelPrimaryGraceTimer()
+        sessionRole = .backup
+        autoBackupReason = "primary_watch_locked"
+        presence = false
+        hasInitialCloseSignal = false
+        refreshAllActiveModeTimers()
+        var rolePayload: [String: Any] = [
+            "type": "session_role_changed",
+            "session_device_role": "backup",
+            "device_role": "backup",
+            "reason": "primary_watch_locked"
+        ]
+        if let hex = hex, !hex.isEmpty {
+            rolePayload["continuity_10_hex"] = hex
+        }
+        emitEvent(rolePayload)
+        var presencePayload: [String: Any] = [
+            "type": "presence_changed",
+            "presence": false,
+            "reason": awayReason,
+            "device_role": "backup"
+        ]
+        if let est = bak.currentEstimatedRSSI {
+            presencePayload["rssi"] = est
+        }
+        emitEvent(presencePayload)
+    }
+
+    private func handleBackupDepartedWhilePrimaryControlling(slot: MonitoredSlot, reason: String, now: TimeInterval) {
+        slot.departedFromDeskAt = now
+        slot.lastAwayReason = reason
+        guard slot === backupSlot,
+              isDualDeviceConfigured,
+              !manualBackupOverride,
+              !manualPrimaryOverride,
+              !isScreenCurrentlyLocked(),
+              sessionRole == .primary,
+              isSlotPresentAtDesk(primarySlot, now: now) else {
+            return
+        }
+        if isPrimaryWatchSuppressedByCharging(now: now) {
+            triggerBackupDepartureLockIfWatchCharging(
+                backup: slot,
+                hex: primarySlot?.latestContinuity10HeaderHex,
+                now: now
+            )
+        } else {
+            startContinuityScanBurst(duration: 1.5)
+        }
     }
 
     private func startContinuityScanBurst(duration: TimeInterval = 1.5) {
@@ -1339,7 +1439,7 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
             return
         }
         guard continuityScanTimer == nil else { return }
-        let timer = Timer(timeInterval: 20.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             guard self.monitoringEnabled, !self.passiveMode,
                   self.isDualDeviceConfigured, !isScreenCurrentlyLocked() else {
@@ -1358,6 +1458,11 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         cancelPrimaryGraceTimer()
         startUnlockScanBurst()
         ensureContinuityScanTimerIfNeeded()
+        backupSlot?.departedFromDeskAt = nil
+        backupSlot?.lastAwayReason = nil
+        if let b = backupSlot, isSlotPresentAtDesk(b) {
+            b.lastDeskPresentAt = Date().timeIntervalSince1970
+        }
 
         if !isDualDeviceConfigured {
             manualBackupOverride = false
@@ -1423,6 +1528,8 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
     }
 
     func handleScreenLocked() {
+        backupSlot?.departedFromDeskAt = nil
+        backupSlot?.lastAwayReason = nil
         cancelPrimaryGraceTimer()
         cancelUnlockScanBurstTimer()
         cancelContinuityScanTimers()
@@ -1445,7 +1552,25 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
             return
         }
 
-        if role == "backup" {
+        if role == "auto_backup" {
+            cancelPrimaryGraceTimer()
+            manualBackupOverride = false
+            manualPrimaryOverride = false
+            autoBackupReason = "primary_lost"
+            sessionRole = .backup
+            if let b = backupSlot, isSlotPresentAtDesk(b) {
+                promoteSlotNearbyForUnlockedSession(b)
+            }
+            presence = recomputePresenceFromSlots()
+            hasInitialCloseSignal = presence
+            refreshAllActiveModeTimers()
+            emitEvent([
+                "type": "session_role_changed",
+                "session_device_role": effectiveSessionRoleString(),
+                "device_role": controlledSlot()?.role ?? "none",
+                "reason": "primary_lost"
+            ])
+        } else if role == "backup" {
             cancelPrimaryGraceTimer()
             manualBackupOverride = true
             manualPrimaryOverride = false
@@ -1568,6 +1693,9 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         slot.latestRSSIs.removeAll()
         slot.isNearby = false
         slot.deskSteadySince = nil
+        slot.lastDeskPresentAt = nil
+        slot.departedFromDeskAt = nil
+        slot.lastAwayReason = nil
         slot.watchLockedFlag = nil
         slot.watchLockedConfirmCount = 0
         slot.watchLockedLastConfirmAt = 0.0
@@ -1648,12 +1776,16 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
                   self.configuredSlots.contains(where: { $0 === slot }) else { return }
 
             let wasControlling = (slot === self.controlledSlot())
+            let nowTimeout = Date().timeIntervalSince1970
+            let wasDeskPresent = slot.isNearby
+                || (slot.lastDeskPresentAt != nil && (nowTimeout - slot.lastDeskPresentAt!) <= (self.signalTimeout + 30.0))
             self.clearApproachState(for: slot)
             slot.currentRawRSSI = nil
             slot.currentEstimatedRSSI = nil
             slot.latestRSSIs.removeAll()
             slot.isNearby = false
             slot.deskSteadySince = nil
+            slot.lastDeskPresentAt = nil
             if slot === self.primarySlot {
                 self.resetWatchLockTracking(for: slot, clearManualPrimary: true)
             }
@@ -1694,6 +1826,13 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
                     "device_role": slot.role
                 ])
             } else {
+                if !wasControlling && slot === self.backupSlot && wasDeskPresent {
+                    self.handleBackupDepartedWhilePrimaryControlling(
+                        slot: slot,
+                        reason: "lost",
+                        now: Date().timeIntervalSince1970
+                    )
+                }
                 self.refreshSnapshot()
             }
         }
@@ -1717,9 +1856,19 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         let slotWasNearby = slot.isNearby
         let wasPresent = presence
         slot.isNearby = true
+        slot.lastDeskPresentAt = now
+        if slot === backupSlot {
+            slot.departedFromDeskAt = nil
+            slot.lastAwayReason = nil
+        }
+        let primaryHasFreshLockedFlag = (
+            slot === primarySlot
+            && slot.watchLockedFlag == true
+            && (now - (slot.latestContinuity10At ?? 0.0)) <= 120.0
+        )
         if !slotWasNearby {
             slot.latestRSSIs.removeAll()
-            if slot === primarySlot {
+            if slot === primarySlot && !primaryHasFreshLockedFlag {
                 resetWatchLockTracking(for: slot, clearManualPrimary: true)
             }
         }
@@ -1728,7 +1877,9 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         }
 
         let lockedNow = isScreenCurrentlyLocked()
-        if isDualDeviceConfigured && lockedNow && sessionRole == .backup && slot === primarySlot && !slotWasNearby {
+        let primarySuppressed = isPrimaryWatchSuppressedByCharging(now: now) || primaryHasFreshLockedFlag
+        if isDualDeviceConfigured && lockedNow && sessionRole == .backup
+            && slot === primarySlot && !slotWasNearby && !primarySuppressed {
             cancelPrimaryGraceTimer()
             manualBackupOverride = false
             autoBackupReason = nil
@@ -1738,6 +1889,12 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         if isDualDeviceConfigured && !manualBackupOverride {
             if sessionRole == .pending {
                 if slot === primarySlot {
+                    if lockedNow && primarySuppressed {
+                        slot.isNearby = false
+                        refreshAllActiveModeTimers()
+                        refreshSnapshot()
+                        return
+                    }
                     sessionRole = .primary
                     autoBackupReason = nil
                 } else if slot === backupSlot {
@@ -1748,7 +1905,7 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
                     }
                 }
             } else if sessionRole == .backup && slot === primarySlot && !lockedNow
-                        && !isPrimaryWatchSuppressedByCharging(now: now) {
+                        && !primarySuppressed {
                 let inGraceWindow = (primaryGraceDeadline != nil && now <= primaryGraceDeadline!)
                 if inGraceWindow || !slotWasNearby {
                     cancelPrimaryGraceTimer()
@@ -1837,6 +1994,10 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
     private func updateMonitoredSlot(_ slot: MonitoredSlot, rssi: Int) {
         guard monitoringEnabled else { return }
         let now = Date().timeIntervalSince1970
+        let prevSeenAt = slot.lastSeenAt
+        if let prev = prevSeenAt, (now - prev) > 8.0 {
+            slot.latestRSSIs.removeAll()
+        }
         slot.currentRawRSSI = rssi
         slot.lastSeenAt = now
 
@@ -1886,7 +2047,8 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
 
         if isDualDeviceConfigured && !manualBackupOverride && !isScreenCurrentlyLocked()
             && sessionRole == .backup && slot === primarySlot
-            && !isPrimaryWatchSuppressedByCharging(now: now) {
+            && !isPrimaryWatchSuppressedByCharging(now: now)
+            && !(slot.watchLockedFlag == true && (now - (slot.latestContinuity10At ?? 0.0)) <= 120.0) {
             let inGrace = (primaryGraceDeadline != nil && now <= primaryGraceDeadline!)
             let steadyAtDesk = (
                 (slot.isNearby && estimated >= lockRSSI)
@@ -1912,10 +2074,34 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         }
 
         if estimated >= lockRSSI {
+            slot.lastDeskPresentAt = now
+            slot.departedFromDeskAt = nil
+            slot.lastAwayReason = nil
             if let timer = slot.proximityTimer {
                 timer.invalidate()
                 slot.proximityTimer = nil
                 slot.proximityDeadline = nil
+            }
+            if slot === backupSlot && isDualDeviceConfigured && !manualBackupOverride
+                && !manualPrimaryOverride && !isScreenCurrentlyLocked()
+                && sessionRole == .primary && isPrimaryWatchSuppressedByCharging(now: now) {
+                cancelPrimaryGraceTimer()
+                sessionRole = .backup
+                autoBackupReason = "primary_watch_locked"
+                promoteSlotNearbyForUnlockedSession(slot)
+                presence = true
+                hasInitialCloseSignal = true
+                refreshAllActiveModeTimers()
+                var roleEv: [String: Any] = [
+                    "type": "session_role_changed",
+                    "session_device_role": "backup",
+                    "device_role": "backup",
+                    "reason": "primary_watch_locked"
+                ]
+                if let c10 = primarySlot?.latestContinuity10HeaderHex, !c10.isEmpty {
+                    roleEv["continuity_10_hex"] = c10
+                }
+                emitEvent(roleEv)
             }
         } else if slot.isNearby && slot.proximityTimer == nil {
             let deadline = Date().timeIntervalSince1970 + proximityTimeout
@@ -1949,15 +2135,53 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
                         }
                         self.emitEvent(ev)
                     } else {
+                        if !wasControlling && slot === self.backupSlot {
+                            self.handleBackupDepartedWhilePrimaryControlling(
+                                slot: slot,
+                                reason: "away",
+                                now: Date().timeIntervalSince1970
+                            )
+                        }
                         self.refreshSnapshot()
                     }
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
             slot.proximityTimer = timer
+        } else if slot === backupSlot && !slot.isNearby && slot.proximityTimer == nil
+                    && slot.departedFromDeskAt == nil && slot.lastDeskPresentAt != nil
+                    && (now - slot.lastDeskPresentAt!) <= 30.0
+                    && isDualDeviceConfigured && !isScreenCurrentlyLocked()
+                    && sessionRole == .primary {
+            let deadline = Date().timeIntervalSince1970 + proximityTimeout
+            slot.proximityDeadline = deadline
+            let timer = Timer.scheduledTimer(withTimeInterval: proximityTimeout, repeats: false) { [weak self, weak slot] _ in
+                guard let self = self, let slot = slot else { return }
+                slot.proximityTimer = nil
+                slot.proximityDeadline = nil
+                guard self.configuredSlots.contains(where: { $0 === slot }) else { return }
+                if (slot.currentEstimatedRSSI ?? -120) < self.lockRSSI {
+                    self.handleBackupDepartedWhilePrimaryControlling(
+                        slot: slot,
+                        reason: "away",
+                        now: Date().timeIntervalSince1970
+                    )
+                    self.refreshSnapshot()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            slot.proximityTimer = timer
         }
 
-        resetSignalTimer(for: slot)
+        let suppressWeakPassiveSignalReset = (
+            slot.isNearby
+            && slot.activeModeTimer == nil
+            && rssi < lockRSSI
+            && slot.signalTimer != nil
+        )
+        if !suppressWeakPassiveSignalReset {
+            resetSignalTimer(for: slot)
+        }
         let nowTs = Date().timeIntervalSince1970
         if (nowTs - lastRssiEmitAt) >= 0.25 {
             lastRssiEmitAt = nowTs
@@ -2043,23 +2267,32 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
             if targetSlot.peripheral == nil {
                 targetSlot.peripheral = peripheral
             }
+            var parsedContinuityHex: String? = nil
+            var parsedContinuityChanged = false
+            let nowTs = Date().timeIntervalSince1970
+            if let mfg = mfgData {
+                targetSlot.latestAdvData = mfg
+                if let hex = extractAppleContinuity10HeaderHex(mfg) {
+                    parsedContinuityHex = hex
+                    parsedContinuityChanged = (targetSlot.latestContinuity10HeaderHex != hex)
+                    targetSlot.latestContinuity10HeaderHex = hex
+                    targetSlot.latestContinuity10At = nowTs
+                    if isPrimarySlotWatchLockEligible(targetSlot),
+                       let locked = parseAppleWatchLockedFlag(fromContinuity10Hex: hex) {
+                        targetSlot.watchLockedFlag = locked
+                    }
+                }
+            }
             if targetSlot.activeModeTimer == nil {
                 updateMonitoredSlot(targetSlot, rssi: rawVal)
                 if !passiveMode {
                     connectMonitoredSlot(targetSlot)
                 }
             }
-            if let mfg = mfgData {
-                targetSlot.latestAdvData = mfg
-                if let hex = extractAppleContinuity10HeaderHex(mfg) {
-                    let nowTs = Date().timeIntervalSince1970
-                    let hexChanged = (targetSlot.latestContinuity10HeaderHex != hex)
-                    targetSlot.latestContinuity10HeaderHex = hex
-                    targetSlot.latestContinuity10At = nowTs
-                    handlePrimaryContinuity10Update(for: targetSlot, hex: hex, now: nowTs)
-                    if hexChanged {
-                        refreshSnapshot()
-                    }
+            if let hex = parsedContinuityHex {
+                handlePrimaryContinuity10Update(for: targetSlot, hex: hex, now: nowTs)
+                if parsedContinuityChanged {
+                    refreshSnapshot()
                 }
             }
         }
@@ -2129,6 +2362,7 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
         targetSlot.activeModeTimer?.invalidate()
         targetSlot.activeModeTimer = nil
         targetSlot.activePollInterval = 2.0
+        targetSlot.latestRSSIs.removeAll()
         ensureScanningIfNeeded()
         refreshSnapshot()
     }
@@ -2183,6 +2417,7 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
                 slot.activeModeTimer?.invalidate()
                 slot.activeModeTimer = nil
                 slot.activePollInterval = 2.0
+                slot.latestRSSIs.removeAll()
                 self.ensureScanningIfNeeded()
                 self.refreshSnapshot()
             } else if p.state == .connected {
@@ -2215,6 +2450,7 @@ final class LumiBLEController: NSObject, CBCentralManagerDelegate, CBPeripheralD
                     targetSlot.activeModeTimer?.invalidate()
                     targetSlot.activeModeTimer = nil
                     targetSlot.activePollInterval = 2.0
+                    targetSlot.latestRSSIs.removeAll()
                     ensureScanningIfNeeded()
                 }
                 refreshSnapshot()
@@ -2546,6 +2782,16 @@ public func lumi_ble_set_session_role(_ rolePtr: UnsafePointer<CChar>?) {
     runOnMainAsync {
         LumiBLEController.shared.setSessionRoleOverride(role)
     }
+}
+
+@_cdecl("lumi_ble_parse_watch_locked_hex")
+public func lumi_ble_parse_watch_locked_hex(_ hexPtr: UnsafePointer<CChar>?) -> Int32 {
+    guard let ptr = hexPtr else { return -1 }
+    let hex = String(cString: ptr)
+    guard let locked = parseAppleWatchLockedFlag(fromContinuity10Hex: hex) else {
+        return -1
+    }
+    return locked ? 1 : 0
 }
 
 @_cdecl("lumi_ble_shutdown")

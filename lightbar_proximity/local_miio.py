@@ -217,7 +217,7 @@ def discover_device_ip(
             sock.settimeout(remaining)
             try:
                 data, addr_info = sock.recvfrom(4096)
-            except socket.timeout:
+            except TimeoutError:
                 break
             except OSError:
                 break
@@ -306,7 +306,7 @@ class LocalMiIOClient:
         try:
             sock.sendto(probe, (ip, port))
             data, _ = sock.recvfrom(4096)
-        except socket.timeout as exc:
+        except TimeoutError as exc:
             logger.debug("连接 %s:%s 握手超时", ip, port)
             raise MiIOHandshakeTimeoutError("连接局域网挂灯握手超时") from exc
         except OSError as exc:
@@ -364,14 +364,13 @@ class LocalMiIOClient:
                 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 try:
                     sock.bind(("", 0))
-                    if not used_cached_session:
+                    if not used_cached_session or sess is None:
                         hs_timeout = min(total_timeout, 0.55)
                         if attempt > 0:
                             hs_timeout = min(hs_timeout, max(0.05, deadline - time.monotonic()))
                         dev_id, dev_ts = self._handshake_on_socket(sock, ip, port, hs_timeout)
                         sync_mono = time.monotonic()
                     else:
-                        assert sess is not None
                         dev_id, dev_ts, sync_mono = sess
 
                     if expected_did is not None and dev_id != expected_did:
@@ -400,7 +399,7 @@ class LocalMiIOClient:
                     try:
                         sock.sendto(packet, (ip, port))
                         resp_bytes, _ = sock.recvfrom(4096)
-                    except socket.timeout as exc:
+                    except TimeoutError as exc:
                         self._sessions.pop((ip, port), None)
                         self._msg_id = (self._msg_id + 100) % 0x7FFFFFFF or 1
                         if attempt == 0:
@@ -628,7 +627,7 @@ class LocalMiIOClient:
                 expected_did=expected_did,
             )
             if not self._is_legacy_ok(res):
-                raise MiIOProtocolError(f"传统 miIO 色温指令返回异常: {res}")
+                raise MiIOProtocolError(f"传统 miIO 色温指令返回异常: {res}") from exc
 
     def get_legacy_state(
         self,

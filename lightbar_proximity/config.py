@@ -6,14 +6,18 @@ from __future__ import annotations
 
 import json
 import locale
+import logging
 import math
 import os
 import re
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 CONFIG_DIR = Path.home() / ".config" / "lumi"
 CONFIG_PATH = CONFIG_DIR / "config.json"
@@ -77,8 +81,8 @@ def _detect_system_locale() -> str:
         langs = NSLocale.preferredLanguages()
         if langs and len(langs) > 0:
             return str(langs[0])
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("读取 macOS NSLocale 首选语言失败: %s", exc)
 
     for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
         val = os.environ.get(env_key)
@@ -88,8 +92,8 @@ def _detect_system_locale() -> str:
         loc, _ = locale.getlocale()
         if loc:
             return str(loc)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("读取 locale 语言环境失败: %s", exc)
     return ""
 
 
@@ -223,6 +227,8 @@ class AppConfig:
     ble_light_sync_enabled: bool = True
     ble_auto_unlock_enabled: bool = False
     ble_auto_lock_enabled: bool = False
+    ble_away_lock_guard_enabled: bool = False
+    ble_away_lock_guard_interval_minutes: int = 5
     ble_wake_on_proximity: bool = True
     ble_wake_without_unlocking: bool = False
     ble_pause_now_playing: bool = False
@@ -293,6 +299,215 @@ class AppConfig:
 
 _HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
+# 配置字段与范围的单一事实源，供 validate_config_values 与 DaemonRuntime.apply_config_updates 共用。
+CONFIG_INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "lan_port": (1, 65535),
+    "min_brightness": (1, 100),
+    "max_brightness": (1, 100),
+    "display_min_brightness": (0, 100),
+    "display_max_brightness": (0, 100),
+    "ble_unlock_rssi": (-95, -30),
+    "ble_lock_rssi": (-95, -30),
+    "ble_scan_min_rssi": (-100, -30),
+    "ble_approach_delay": (0, 30),
+    "ble_lock_delay": (1, 600),
+    "ble_signal_timeout": (10, 1800),
+    "ble_away_lock_guard_interval_minutes": (1, 60),
+    "seated_hid_idle_seconds": (60, 3600),
+    "break_interval_minutes": (5, 180),
+    "break_duration_seconds": (20, 300),
+    "break_natural_reset_minutes": (1, 60),
+    "break_warm_ct": (2000, 6500),
+    "focus_default_minutes": (5, 240),
+    "focus_target_ct": (2700, 6500),
+    "focus_rest_minutes": (1, 30),
+    "focus_away_suspend_minutes": (5, 240),
+    "rhythm_morning_ct": (2700, 6500),
+    "rhythm_afternoon_ct": (2700, 6500),
+    "rhythm_evening_ct": (2500, 6500),
+    "rhythm_night_ct": (2500, 5000),
+    "rhythm_morning_cap": (10, 100),
+    "rhythm_afternoon_cap": (10, 100),
+    "rhythm_evening_cap": (10, 100),
+    "rhythm_night_start_cap": (10, 100),
+    "rhythm_night_min_cap": (10, 100),
+    "rhythm_grace_minutes": (5, 720),
+    "wireless_low_battery_threshold": (5, 50),
+    "wireless_poll_minutes": (1, 30),
+}
+
+CONFIG_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
+    "als_poll_seconds": (0.1, 3600.0),
+    "display_max_lux": (1.0, 100000.0),
+    "bright_lux_threshold": (1.0, 100000.0),
+}
+
+SIMPLE_BOOL_CONFIG_KEYS: tuple[str, ...] = (
+    "auto_enabled",
+    "off_on_lock_sleep",
+    "clamshell_mode_enabled",
+    "als_gate_enabled",
+    "auto_brightness_enabled",
+    "block_remote_unlock",
+    "auto_lan_only",
+    "display_auto_brightness_enabled",
+    "display_gamma_fallback",
+    "group_sync_enabled",
+)
+
+BLE_BOOL_CONFIG_KEYS: tuple[str, ...] = (
+    "ble_enabled",
+    "ble_paused",
+    "ble_light_sync_enabled",
+    "ble_auto_unlock_enabled",
+    "ble_auto_lock_enabled",
+    "ble_away_lock_guard_enabled",
+    "ble_wake_on_proximity",
+    "ble_wake_without_unlocking",
+    "ble_pause_now_playing",
+    "ble_use_screensaver",
+    "ble_sleep_display_on_lock",
+    "ble_passive_mode",
+    "ble_notify_on_lock",
+    "ble_run_event_script",
+    "ble_migrated_from_bleunlock",
+)
+
+BLE_OPTIONAL_STR_CONFIG_KEYS: tuple[str, ...] = (
+    "ble_device_uuid",
+    "ble_device_name",
+    "ble_backup_device_uuid",
+    "ble_backup_device_name",
+)
+
+WELLNESS_BOOL_CONFIG_KEYS: tuple[str, ...] = (
+    "cue_daytime_glow_enabled",
+    "break_enabled",
+    "focus_light_enabled",
+    "focus_auto_rest",
+    "focus_auto_cycle",
+    "menubar_show_focus_timer",
+    "rhythm_enabled",
+    "menubar_show_min_battery",
+    "wireless_hud_enabled",
+    "wireless_low_battery_enabled",
+)
+
+RHYTHM_TIME_CONFIG_KEYS: tuple[str, ...] = (
+    "rhythm_morning_start",
+    "rhythm_afternoon_start",
+    "rhythm_evening_start",
+    "rhythm_night_start",
+    "rhythm_night_end",
+)
+
+DIRECT_INT_CONFIG_UPDATE_KEYS: tuple[str, ...] = (
+    "ble_approach_delay",
+    "ble_lock_delay",
+    "ble_signal_timeout",
+    "ble_away_lock_guard_interval_minutes",
+    "ble_scan_min_rssi",
+    "seated_hid_idle_seconds",
+    "break_interval_minutes",
+    "break_duration_seconds",
+    "break_natural_reset_minutes",
+    "break_warm_ct",
+    "focus_default_minutes",
+    "focus_target_ct",
+    "focus_rest_minutes",
+    "focus_away_suspend_minutes",
+    "rhythm_morning_ct",
+    "rhythm_afternoon_ct",
+    "rhythm_evening_ct",
+    "rhythm_night_ct",
+    "rhythm_morning_cap",
+    "rhythm_afternoon_cap",
+    "rhythm_evening_cap",
+    "rhythm_night_start_cap",
+    "rhythm_night_min_cap",
+    "rhythm_grace_minutes",
+    "wireless_low_battery_threshold",
+    "wireless_poll_minutes",
+)
+
+
+def _is_valid_numeric_config_value(value: object, default: object) -> bool:
+    if type(value) is int:
+        try:
+            return math.isfinite(float(value))
+        except OverflowError:
+            return False
+    if type(value) is float:
+        if not math.isfinite(value):
+            return False
+        return value.is_integer() if isinstance(default, int) else True
+    return False
+
+
+def _is_valid_list_config_value(key: str, value: object) -> bool:
+    if not (isinstance(value, list) and all(isinstance(item, dict) for item in value)):
+        return False
+    if key != "light_groups":
+        return True
+    return all(
+        item.get("members") is None
+        or (isinstance(item.get("members"), list) and all(isinstance(m, dict) for m in item["members"]))
+        for item in value
+    )
+
+
+def _is_valid_config_value(key: str, value: object, default: object) -> bool:
+    if isinstance(default, bool):
+        return type(value) is bool
+    if isinstance(default, (int, float)):
+        return _is_valid_numeric_config_value(value, default)
+    if isinstance(default, str):
+        return isinstance(value, str)
+    if isinstance(default, list):
+        return _is_valid_list_config_value(key, value)
+    return value is None or isinstance(value, str)
+
+
+def _validate_config_types(values: dict, defaults: dict, msg_fn: Callable[[str, str], str]) -> None:
+    for key, value in values.items():
+        if key in defaults and not _is_valid_config_value(key, value, defaults[key]):
+            raise ValueError(msg_fn(f"设置值无效: {key}", f"Invalid setting: {key}"))
+
+
+def _validate_config_ranges(values: dict, msg_fn: Callable[[str, str], str]) -> None:
+    for bkey, (lo, hi) in CONFIG_INT_BOUNDS.items():
+        if bkey in values:
+            ival = int(values[bkey])
+            if ival < lo or ival > hi:
+                raise ValueError(msg_fn(f"超出范围: {bkey} ({lo}..{hi})", f"Out of range: {bkey} ({lo}..{hi})"))
+    for fkey, (flo, fhi) in CONFIG_FLOAT_BOUNDS.items():
+        if fkey in values:
+            fval = float(values[fkey])
+            if fval <= 0.0 or fval < flo or fval > fhi:
+                raise ValueError(msg_fn(f"超出范围: {fkey} ({flo}..{fhi})", f"Out of range: {fkey} ({flo}..{fhi})"))
+    for tkey in RHYTHM_TIME_CONFIG_KEYS:
+        if tkey in values and not _HHMM_RE.match(str(values[tkey]).strip()):
+            raise ValueError(msg_fn(f"时间格式无效 (HH:MM): {tkey}", f"Invalid time format (HH:MM): {tkey}"))
+
+
+def _validate_config_cross_rules(values: dict, msg_fn: Callable[[str, str], str]) -> None:
+    if "ble_unlock_rssi" in values and "ble_lock_rssi" in values:
+        if int(values["ble_lock_rssi"]) > int(values["ble_unlock_rssi"]):
+            raise ValueError(msg_fn("锁定阈值不能高于解锁阈值", "Lock RSSI cannot exceed Unlock RSSI"))
+    if "ble_device_uuid" in values and "ble_backup_device_uuid" in values:
+        pri_uuid = str(values["ble_device_uuid"] or "").strip().lower()
+        bak_uuid = str(values["ble_backup_device_uuid"] or "").strip().lower()
+        if pri_uuid and bak_uuid and pri_uuid == bak_uuid:
+            raise ValueError(msg_fn("备用设备不能与主设备相同", "Backup device cannot be the same as the primary device"))
+    if "min_brightness" in values and "max_brightness" in values:
+        if int(values["min_brightness"]) > int(values["max_brightness"]):
+            raise ValueError(msg_fn("最低亮度不能高于最高亮度", "Minimum brightness cannot exceed maximum brightness"))
+    if "display_min_brightness" in values and "display_max_brightness" in values:
+        if int(values["display_min_brightness"]) > int(values["display_max_brightness"]):
+            raise ValueError(
+                msg_fn("显示器最低亮度不能高于最高亮度", "Display minimum brightness cannot exceed maximum brightness")
+            )
+
 
 def validate_config_values(values: dict, lang: Optional[str] = None) -> dict:
     """Reject mistyped JSON (especially string booleans and NaN) before mutation."""
@@ -306,115 +521,9 @@ def validate_config_values(values: dict, lang: Optional[str] = None) -> dict:
         return f"{en} / {zh}"
 
     defaults = AppConfig().to_dict()
-    for key, value in values.items():
-        if key not in defaults:
-            continue
-        default = defaults[key]
-        if isinstance(default, bool):
-            valid = type(value) is bool
-        elif isinstance(default, (int, float)):
-            if type(value) is int:
-                try:
-                    valid = math.isfinite(float(value))
-                except OverflowError:
-                    valid = False
-            elif type(value) is float:
-                valid = math.isfinite(value)
-                if valid and isinstance(default, int):
-                    valid = value.is_integer()
-            else:
-                valid = False
-        elif isinstance(default, str):
-            valid = isinstance(value, str)
-        elif isinstance(default, list):
-            valid = isinstance(value, list) and all(isinstance(item, dict) for item in value)
-            if valid and key == "light_groups":
-                valid = all(
-                    item.get("members") is None
-                    or (
-                        isinstance(item.get("members"), list)
-                        and all(isinstance(m, dict) for m in item["members"])
-                    )
-                    for item in value
-                )
-        else:
-            valid = value is None or isinstance(value, str)
-        if not valid:
-            raise ValueError(_msg(f"设置值无效: {key}", f"Invalid setting: {key}"))
-
-    _INT_BOUNDS = {
-        "lan_port": (1, 65535),
-        "min_brightness": (1, 100),
-        "max_brightness": (1, 100),
-        "display_min_brightness": (0, 100),
-        "display_max_brightness": (0, 100),
-        "ble_unlock_rssi": (-95, -30),
-        "ble_lock_rssi": (-95, -30),
-        "ble_scan_min_rssi": (-100, -30),
-        "ble_approach_delay": (0, 30),
-        "ble_lock_delay": (1, 600),
-        "ble_signal_timeout": (10, 1800),
-        "seated_hid_idle_seconds": (60, 3600),
-        "break_interval_minutes": (5, 180),
-        "break_duration_seconds": (20, 300),
-        "break_natural_reset_minutes": (1, 60),
-        "break_warm_ct": (2000, 6500),
-        "focus_default_minutes": (5, 240),
-        "focus_target_ct": (2700, 6500),
-        "focus_rest_minutes": (1, 30),
-        "focus_away_suspend_minutes": (5, 240),
-        "rhythm_morning_ct": (2700, 6500),
-        "rhythm_afternoon_ct": (2700, 6500),
-        "rhythm_evening_ct": (2500, 6500),
-        "rhythm_night_ct": (2500, 5000),
-        "rhythm_morning_cap": (10, 100),
-        "rhythm_afternoon_cap": (10, 100),
-        "rhythm_evening_cap": (10, 100),
-        "rhythm_night_start_cap": (10, 100),
-        "rhythm_night_min_cap": (10, 100),
-        "rhythm_grace_minutes": (5, 720),
-        "wireless_low_battery_threshold": (5, 50),
-        "wireless_poll_minutes": (1, 30),
-    }
-    for bkey, (lo, hi) in _INT_BOUNDS.items():
-        if bkey in values:
-            ival = int(values[bkey])
-            if ival < lo or ival > hi:
-                raise ValueError(_msg(f"超出范围: {bkey} ({lo}..{hi})", f"Out of range: {bkey} ({lo}..{hi})"))
-    for fkey, (flo, fhi) in (
-        ("als_poll_seconds", (0.1, 3600.0)),
-        ("display_max_lux", (1.0, 100000.0)),
-        ("bright_lux_threshold", (1.0, 100000.0)),
-    ):
-        if fkey in values:
-            fval = float(values[fkey])
-            if fval <= 0.0 or fval < flo or fval > fhi:
-                raise ValueError(_msg(f"超出范围: {fkey} ({flo}..{fhi})", f"Out of range: {fkey} ({flo}..{fhi})"))
-    for tkey in (
-        "rhythm_morning_start",
-        "rhythm_afternoon_start",
-        "rhythm_evening_start",
-        "rhythm_night_start",
-        "rhythm_night_end",
-    ):
-        if tkey in values:
-            tval = str(values[tkey]).strip()
-            if not _HHMM_RE.match(tval):
-                raise ValueError(_msg(f"时间格式无效 (HH:MM): {tkey}", f"Invalid time format (HH:MM): {tkey}"))
-    if "ble_unlock_rssi" in values and "ble_lock_rssi" in values:
-        if int(values["ble_lock_rssi"]) > int(values["ble_unlock_rssi"]):
-            raise ValueError(_msg("锁定阈值不能高于解锁阈值", "Lock RSSI cannot exceed Unlock RSSI"))
-    if "ble_device_uuid" in values and "ble_backup_device_uuid" in values:
-        pri_uuid = str(values["ble_device_uuid"] or "").strip().lower()
-        bak_uuid = str(values["ble_backup_device_uuid"] or "").strip().lower()
-        if pri_uuid and bak_uuid and pri_uuid == bak_uuid:
-            raise ValueError(_msg("备用设备不能与主设备相同", "Backup device cannot be the same as the primary device"))
-    if "min_brightness" in values and "max_brightness" in values:
-        if int(values["min_brightness"]) > int(values["max_brightness"]):
-            raise ValueError(_msg("最低亮度不能高于最高亮度", "Minimum brightness cannot exceed maximum brightness"))
-    if "display_min_brightness" in values and "display_max_brightness" in values:
-        if int(values["display_min_brightness"]) > int(values["display_max_brightness"]):
-            raise ValueError(_msg("显示器最低亮度不能高于最高亮度", "Display minimum brightness cannot exceed maximum brightness"))
+    _validate_config_types(values, defaults, _msg)
+    _validate_config_ranges(values, _msg)
+    _validate_config_cross_rules(values, _msg)
     return values
 
 

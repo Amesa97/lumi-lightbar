@@ -19,8 +19,9 @@ import re
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from .ble_proximity import _locate_native_dylib
 from .config import AppConfig, RUNTIME_DIR, resolve_language
@@ -261,8 +262,8 @@ class WirelessCoordinator:
             try:
                 self._backend.register_change_callback(None)
                 self._backend.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("停止原生无线电量后端失败: %s", exc)
         self._flush_cache_if_dirty()
 
     def update_config(self, cfg: AppConfig) -> None:
@@ -279,8 +280,8 @@ class WirelessCoordinator:
         if self._on_state_changed is not None:
             try:
                 self._on_state_changed()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("通知无线设备状态变化失败: %s", exc)
 
     def _load_cache_from_disk(self) -> dict[str, dict[str, Any]]:
         if not self._cache_path.is_file():
@@ -601,8 +602,8 @@ class WirelessCoordinator:
         if self._on_state_changed is not None:
             try:
                 self._on_state_changed()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("音频切换后通知界面刷新失败: %s", exc)
         clean = sanitize_wireless_payload(result)
         if not isinstance(clean, dict):
             clean = {"ok": False, "reason": "null_response"}

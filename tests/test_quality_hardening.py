@@ -180,6 +180,31 @@ class DaemonArchitectureGuardrailTests(unittest.TestCase):
         ):
             self.assertIn(required_kind, daemon_tasks.TASK_HANDLERS)
 
+    def test_config_schema_constants_match_app_config(self) -> None:
+        from lightbar_proximity import config as cfg_mod
+
+        defaults = cfg_mod.AppConfig().to_dict()
+        for group_name in (
+            "SIMPLE_BOOL_CONFIG_KEYS",
+            "BLE_BOOL_CONFIG_KEYS",
+            "WELLNESS_BOOL_CONFIG_KEYS",
+            "RHYTHM_TIME_CONFIG_KEYS",
+            "BLE_OPTIONAL_STR_CONFIG_KEYS",
+            "DIRECT_INT_CONFIG_UPDATE_KEYS",
+        ):
+            for key in getattr(cfg_mod, group_name):
+                self.assertIn(key, defaults, msg=f"{group_name} contains unknown key {key}")
+        for key, (lo, hi) in cfg_mod.CONFIG_INT_BOUNDS.items():
+            self.assertIn(key, defaults)
+            self.assertLessEqual(lo, defaults[key], msg=f"{key} default below lower bound")
+            self.assertLessEqual(defaults[key], hi, msg=f"{key} default above upper bound")
+        for key, (flo, fhi) in cfg_mod.CONFIG_FLOAT_BOUNDS.items():
+            self.assertIn(key, defaults)
+            self.assertLessEqual(flo, defaults[key], msg=f"{key} default below lower bound")
+            self.assertLessEqual(defaults[key], fhi, msg=f"{key} default above upper bound")
+        for key in cfg_mod.DIRECT_INT_CONFIG_UPDATE_KEYS:
+            self.assertIn(key, cfg_mod.CONFIG_INT_BOUNDS, msg=f"direct int key missing bound: {key}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -573,7 +573,7 @@ def _acquire_single_instance_lock() -> Optional[int]:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         os.ftruncate(fd, 0)
-        os.write(fd, f"{os.getpid()}\n".encode("utf-8"))
+        os.write(fd, f"{os.getpid()}\n".encode())
         return fd
     except OSError as exc:
         logger.debug("获取单实例文件锁失败: %s", exc)
@@ -1910,9 +1910,11 @@ class LightBarDelegate(NSObject):
         if button is not None:
             if not can_control:
                 desired_icon_mode = "offline"
-            elif self._state.get("away_from_lan"):
-                desired_icon_mode = "paused"
-            elif engine.is_clamshell_blocked() or engine.return_unlock_required:
+            elif (
+                self._state.get("away_from_lan")
+                or engine.is_clamshell_blocked()
+                or engine.return_unlock_required
+            ):
                 desired_icon_mode = "paused"
             elif self._state.get("device_online") is False:
                 desired_icon_mode = "offline"

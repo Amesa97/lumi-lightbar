@@ -197,7 +197,8 @@ class AmbientLightReader:
         with self._lock:
             if not self._ensure_client():
                 return None
-            assert self._iokit is not None and self._cf is not None and self._client is not None
+            if self._iokit is None or self._cf is None or self._client is None:
+                return None
             srvs = None
             try:
                 srvs = self._iokit.IOHIDEventSystemClientCopyServices(self._client)
@@ -231,7 +232,7 @@ class AmbientLightReader:
             if self._client and self._cf is not None:
                 try:
                     self._cf.CFRelease(self._client)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("释放 IOHIDEventSystemClient 失败: %s", exc)
             self._client = None
             self._initialized = False

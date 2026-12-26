@@ -36,6 +36,8 @@ from .system_state import is_remote_session_active
 from .wellness import WellnessManager
 from .wireless import WirelessCoordinator, sanitize_wireless_payload
 
+logger = logging.getLogger(__name__)
+
 BLE_EVENT_MAP = {
     "unlocked": "ble_unlocked",
     "intruded": "ble_intruded",
@@ -491,8 +493,8 @@ def _cmd_lan_scan() -> int:
     if cfg.did and (not is_valid_token_hex(cfg.token) or not cfg.local_ip):
         try:
             controller.sync_device_lan_metadata(cfg)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("同步局域网设备元数据失败: %s", exc)
     found_ip = controller.probe_lan(cfg, timeout=1.0)
     out = {
         "ok": True,
@@ -519,13 +521,13 @@ def _cmd_setup() -> int:
             qr = QRCode(border=1)
             qr.add_data(start_info["login_url"])
             qr.print_ascii(invert=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("终端打印登录二维码失败: %s", exc)
         print(f"二维码图片已保存至: {qr_path}")
         try:
-            subprocess.Popen(["open", qr_path])
-        except OSError:
-            pass
+            subprocess.Popen(["/usr/bin/open", qr_path])
+        except OSError as exc:
+            logger.debug("打开登录二维码图片失败: %s", exc)
         print("请使用手机「米家 App → 右上角 + → 扫一扫」扫描二维码…")
         controller.complete_qr_login(raw)
         print("米家登录成功！")

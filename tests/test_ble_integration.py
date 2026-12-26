@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import re
 import tempfile
@@ -10,7 +11,12 @@ import unittest
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from lightbar_proximity.ble_proximity import BLEProximityManager, NativeBLEBackend, UnavailableBLEBackend
+from lightbar_proximity.ble_proximity import (
+    BLEProximityManager,
+    NativeBLEBackend,
+    UnavailableBLEBackend,
+    _locate_native_dylib,
+)
 from lightbar_proximity.config import AppConfig, load_config, validate_config_values
 from lightbar_proximity.engine import ProximityEngine
 from lightbar_proximity.wellness import SeatedPresenceDetector
@@ -962,6 +968,13 @@ class BLEIntegrationTests(unittest.TestCase):
                 "manual_backup_override": False,
                 "watch_locked_detected": True,
                 "auto_backup_reason": "primary_watch_locked",
+                "primary_status": {
+                    "uuid": cfg.ble_device_uuid,
+                    "nearby": True,
+                    "estimated_rssi": -47,
+                    "continuity_10_hex": "10052b18",
+                    "watch_locked": True,
+                },
             })
             with self.assertLogs("lightbar_proximity.ble_proximity", level="INFO") as role_logs:
                 fake.emit({
@@ -969,12 +982,14 @@ class BLEIntegrationTests(unittest.TestCase):
                     "session_device_role": "backup",
                     "device_role": "backup",
                     "reason": "primary_watch_locked",
-                    "continuity_10_hex": "10052f38",
+                    "continuity_10_hex": "10052b18",
                 })
                 st_auto = mgr.get_status(screen_locked=False)
             self.assertEqual(st_auto["auto_backup_reason"], "primary_watch_locked")
             self.assertTrue(st_auto["watch_locked_detected"])
-            self.assertTrue(any("header=10052f38" in ln for ln in role_logs.output))
+            self.assertEqual((st_auto.get("primary_status") or {}).get("continuity_10_hex"), "10052b18")
+            self.assertTrue(any("header=10052b18" in ln for ln in role_logs.output))
+            self.assertTrue(any("Continuity 0x10 header=10052b18" in ln for ln in role_logs.output))
         finally:
             mgr.shutdown()
 
@@ -1013,6 +1028,449 @@ class BLEIntegrationTests(unittest.TestCase):
             time.sleep(0.05)
             snap_after = backend.get_snapshot()
             self.assertEqual(snap_after.get("session_device_role"), "pending")
+        finally:
+            backend.shutdown()
+
+    def test_native_parse_watch_locked_continuity_hex(self) -> None:
+        dylib_path = _locate_native_dylib()
+        self.assertIsNotNone(dylib_path)
+        lib = ctypes.CDLL(str(dylib_path))
+        fn = lib.lumi_ble_parse_watch_locked_hex
+        fn.argtypes = [ctypes.c_char_p]
+        fn.restype = ctypes.c_int32
+
+        # Active charging off-wrist (0x18 / 0x1c -> 0x80=0, 0x10=1) -> locked/charging (1)
+        for hx in (b"10052b18", b"10052e18", b"1005211c"):
+            self.assertEqual(fn(hx), 1, msg=f"expected charging/locked for {hx!r}")
+
+        # Locked / finished charging (0x38 / 0x3c -> 0x20=1, 0x10=1) -> locked/charging (1)
+        for hx in (b"10052f38", b"10052a38", b"1005263c"):
+            self.assertEqual(fn(hx), 1, msg=f"expected locked for {hx!r}")
+
+        # Worn & unlocked (0x98 / 0x9c -> 0x80=1, 0x20=0, 0x10=1) -> worn/unlocked (0)
+        for hx in (b"10052d98", b"10052e98", b"10052c9c"):
+            self.assertEqual(fn(hx), 0, msg=f"expected unlocked for {hx!r}")
+
+        # iPhone / non-Watch / missing AuthTag bit / malformed -> ignored (-1)
+        for hx in (b"1007341f", b"10064b98", b"10052000", b"", b"invalid"):
+            self.assertEqual(fn(hx), -1, msg=f"expected -1 for {hx!r}")
+        self.assertEqual(fn(None), -1)
+
+    def test_away_lock_guard_config_validation(self) -> None:
+        self.assertEqual(
+            validate_config_values(
+                {"ble_away_lock_guard_enabled": True, "ble_away_lock_guard_interval_minutes": 10}
+            )["ble_away_lock_guard_interval_minutes"],
+            10,
+        )
+        for valid_min in (1, 5, 10, 60):
+            validate_config_values({"ble_away_lock_guard_interval_minutes": valid_min})
+        for bad_val in (0, -5, 61, 5.5, "10", True):
+            with self.assertRaises(ValueError, msg=f"expected rejection for {bad_val!r}"):
+                validate_config_values({"ble_away_lock_guard_interval_minutes": bad_val})
+        with self.assertRaises(ValueError):
+            validate_config_values({"ble_away_lock_guard_enabled": "true"})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "ble_away_lock_guard_enabled": True,
+                        "ble_away_lock_guard_interval_minutes": 120,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            loaded = load_config(cfg_path)
+            self.assertTrue(loaded.ble_away_lock_guard_enabled)
+            self.assertEqual(loaded.ble_away_lock_guard_interval_minutes, 5)
+
+    def test_away_lock_guard_interval_locks_without_manual_lock_and_notifies(self) -> None:
+        for interval_min, lang, expect_sub in (
+            (5, "zh", "离开后仍未锁屏"),
+            (10, "en", "Unlocked While Away"),
+        ):
+            with self.subTest(interval_min=interval_min, lang=lang):
+                cfg = self._make_cfg(
+                    language=lang,
+                    ble_auto_lock_enabled=False,
+                    ble_away_lock_guard_enabled=True,
+                    ble_away_lock_guard_interval_minutes=interval_min,
+                    ble_notify_on_lock=True,
+                    ble_pause_now_playing=True,
+                    ble_use_screensaver=False,
+                    ble_sleep_display_on_lock=True,
+                )
+                fake = FakeBLEBackend()
+                fake.screen_locked = False
+                fake.snapshot.update(signal_detected=False, presence=False)
+                notes: list[tuple[str, str]] = []
+                mgr = BLEProximityManager(
+                    lambda: cfg,
+                    lambda *_: None,
+                    backend=fake,
+                    notify_callback=lambda sub, body: notes.append((sub, body)),
+                )
+                try:
+                    st = mgr.get_status()
+                    self.assertTrue(st["away_lock_guard_enabled"])
+                    self.assertEqual(st["away_lock_guard_interval_minutes"], interval_min)
+
+                    base = 100.0
+                    span = float(interval_min * 60)
+                    self.assertFalse(mgr.poll_away_lock_guard(now_mono=base))
+                    self.assertFalse(mgr.poll_away_lock_guard(now_mono=base + span - 1.0))
+                    self.assertEqual(fake.lock_calls, [])
+
+                    self.assertTrue(mgr.poll_away_lock_guard(now_mono=base + span))
+                    self.assertEqual(fake.lock_calls, [(False, True)])
+                    self.assertEqual(fake.pause_media_calls, 1)
+                    self.assertEqual(fake.lock_notifications, 1)
+                    self.assertFalse(mgr.manual_lock)
+                    self.assertEqual(mgr.last_auto_lock_reason, "away_guard")
+                    self.assertIsNotNone(mgr.last_auto_lock_time)
+                    self.assertEqual(len(notes), 1)
+                    self.assertEqual(notes[0][0], expect_sub)
+                finally:
+                    mgr.shutdown()
+
+    def test_away_lock_guard_skips_when_already_locked(self) -> None:
+        cfg = self._make_cfg(
+            ble_away_lock_guard_enabled=True,
+            ble_away_lock_guard_interval_minutes=5,
+        )
+        fake = FakeBLEBackend()
+        fake.screen_locked = True
+        fake.snapshot.update(signal_detected=False, presence=False)
+        mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+        try:
+            self.assertFalse(mgr.poll_away_lock_guard(now_mono=10.0))
+            self.assertFalse(mgr.poll_away_lock_guard(now_mono=400.0))
+            self.assertEqual(fake.lock_calls, [])
+            self.assertIsNone(mgr._away_guard_anchor_mono)
+        finally:
+            mgr.shutdown()
+
+    def test_away_lock_guard_defers_during_active_remote_and_locks_after(self) -> None:
+        cfg = self._make_cfg(
+            ble_auto_lock_enabled=False,
+            ble_away_lock_guard_enabled=True,
+            ble_away_lock_guard_interval_minutes=5,
+            ble_notify_on_lock=False,
+        )
+        fake = FakeBLEBackend()
+        fake.screen_locked = False
+        fake.snapshot.update(signal_detected=False, presence=False)
+        remote_flag = {"active": True}
+        mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+        try:
+            self.assertFalse(
+                mgr.poll_away_lock_guard(now_mono=100.0, remote_active_checker=lambda: remote_flag["active"])
+            )
+            # At +300s remote is still active: defer lock and advance anchor to 400.0
+            self.assertFalse(
+                mgr.poll_away_lock_guard(now_mono=400.0, remote_active_checker=lambda: remote_flag["active"])
+            )
+            self.assertEqual(fake.lock_calls, [])
+            self.assertEqual(mgr._away_guard_anchor_mono, 400.0)
+
+            # Remote disconnects at 450s, wait until next full interval (700s) before locking
+            remote_flag["active"] = False
+            self.assertFalse(
+                mgr.poll_away_lock_guard(now_mono=500.0, remote_active_checker=lambda: remote_flag["active"])
+            )
+            self.assertEqual(fake.lock_calls, [])
+
+            self.assertTrue(
+                mgr.poll_away_lock_guard(now_mono=700.0, remote_active_checker=lambda: remote_flag["active"])
+            )
+            self.assertEqual(len(fake.lock_calls), 1)
+            self.assertEqual(mgr.last_auto_lock_reason, "away_guard")
+            self.assertFalse(mgr.manual_lock)
+        finally:
+            mgr.shutdown()
+
+    def test_away_lock_guard_resets_on_return_pause_bt_off_sleep_or_disable(self) -> None:
+        scenarios = ("return", "pause", "bt_off", "sleep", "disable")
+        for kind in scenarios:
+            with self.subTest(kind=kind):
+                cfg = self._make_cfg(
+                    ble_auto_lock_enabled=False,
+                    ble_away_lock_guard_enabled=True,
+                    ble_away_lock_guard_interval_minutes=5,
+                    ble_notify_on_lock=False,
+                )
+                fake = FakeBLEBackend()
+                fake.screen_locked = False
+                fake.snapshot.update(signal_detected=False, presence=False)
+                mgr = BLEProximityManager(lambda: cfg, lambda *_: None, backend=fake)
+                try:
+                    self.assertFalse(mgr.poll_away_lock_guard(now_mono=100.0))
+                    self.assertEqual(mgr._away_guard_anchor_mono, 100.0)
+
+                    if kind == "return":
+                        fake.snapshot.update(signal_detected=True, presence=True)
+                        self.assertFalse(mgr.poll_away_lock_guard(now_mono=350.0))
+                        self.assertIsNone(mgr._away_guard_anchor_mono)
+                        fake.snapshot.update(signal_detected=False, presence=False)
+                    elif kind == "pause":
+                        cfg.ble_paused = True
+                        self.assertFalse(mgr.poll_away_lock_guard(now_mono=350.0))
+                        self.assertIsNone(mgr._away_guard_anchor_mono)
+                        cfg.ble_paused = False
+                    elif kind == "bt_off":
+                        fake.snapshot["bluetooth_state"] = "poweredOff"
+                        self.assertFalse(mgr.poll_away_lock_guard(now_mono=350.0))
+                        self.assertIsNone(mgr._away_guard_anchor_mono)
+                        fake.snapshot["bluetooth_state"] = "poweredOn"
+                    elif kind == "sleep":
+                        mgr.on_system_sleep()
+                        self.assertFalse(mgr.poll_away_lock_guard(now_mono=350.0))
+                        self.assertIsNone(mgr._away_guard_anchor_mono)
+                        mgr.system_asleep = False
+                    elif kind == "disable":
+                        cfg.ble_away_lock_guard_enabled = False
+                        mgr.apply_config(cfg)
+                        self.assertIsNone(mgr._away_guard_anchor_mono)
+                        cfg.ble_away_lock_guard_enabled = True
+
+                    # Restarting must measure a fresh 5-minute window rather than locking immediately.
+                    self.assertFalse(mgr.poll_away_lock_guard(now_mono=400.0))
+                    self.assertEqual(fake.lock_calls, [])
+                    self.assertFalse(mgr.poll_away_lock_guard(now_mono=699.0))
+                    self.assertTrue(mgr.poll_away_lock_guard(now_mono=700.0))
+                    self.assertEqual(len(fake.lock_calls), 1)
+                finally:
+                    mgr.shutdown()
+
+    def test_daemon_runtime_away_lock_guard_config_and_housekeeping(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from lightbar_proximity.daemon_runtime import DaemonRuntime
+        from lightbar_proximity.daemon_state import create_initial_daemon_state
+
+        cfg = self._make_cfg(
+            ble_away_lock_guard_enabled=False,
+            ble_away_lock_guard_interval_minutes=5,
+        )
+        saved: list[AppConfig] = []
+        poll_calls: list[dict[str, Any]] = []
+
+        class _StubBLE:
+            def __init__(self) -> None:
+                self.applied: list[AppConfig] = []
+
+            def apply_config(self, c: AppConfig) -> None:
+                self.applied.append(c)
+
+            def poll_away_lock_guard(
+                self, *, now_mono: Optional[float] = None, remote_active_checker: Optional[Callable[[], bool]] = None
+            ) -> bool:
+                poll_calls.append({"now_mono": now_mono, "checker": remote_active_checker})
+                return True
+
+        env = SimpleNamespace(
+            validate_config_values=validate_config_values,
+            resolve_language=lambda pref: "zh",
+            save_config=lambda c: saved.append(c),
+            is_clamshell_closed=lambda: False,
+            is_remote_session_active=lambda: False,
+            _tr=lambda lang, zh, en: zh,
+        )
+        engine = SimpleNamespace(
+            auto_enabled=True,
+            off_on_lock_sleep=True,
+            clamshell_mode_enabled=False,
+            als_gate_enabled=False,
+            bright_lux_threshold=100.0,
+            block_remote_unlock=True,
+            clamshell_closed=False,
+            display_asleep=False,
+            screen_locked=False,
+            reset_ambient_dark_streak=lambda: None,
+        )
+        state = create_initial_daemon_state(
+            lock_fd=-1,
+            show_controls=False,
+            cfg=cfg,
+            engine=engine,
+            controller=MagicMock(),
+            als_reader=MagicMock(),
+            display_controller=MagicMock(),
+            wellness=MagicMock(),
+            initial_clamshell=False,
+            initial_wireless_poll_ts=10**9,
+        )
+        stub_ble = _StubBLE()
+        state["ble_manager"] = stub_ble
+        state["system_asleep"] = True  # skip unrelated LAN/wireless polling
+        rt = DaemonRuntime(state, env=env)
+        rt.step_wellness = MagicMock(return_value=False)  # type: ignore[method-assign]
+        rt.maybe_poll_ambient_brightness = MagicMock()  # type: ignore[method-assign]
+        rt.schedule_ui_refresh = MagicMock()  # type: ignore[method-assign]
+
+        updated = rt.apply_config_updates(
+            {"ble_away_lock_guard_enabled": True, "ble_away_lock_guard_interval_minutes": 10}
+        )
+        self.assertTrue(updated.ble_away_lock_guard_enabled)
+        self.assertEqual(updated.ble_away_lock_guard_interval_minutes, 10)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(len(stub_ble.applied), 1)
+
+        rt._poll_periodic_housekeeping()
+        self.assertEqual(len(poll_calls), 1)
+        self.assertIs(poll_calls[0]["checker"], env.is_remote_session_active)
+        rt.schedule_ui_refresh.assert_called()
+
+    def test_primary_lost_while_active_at_desk_fails_over_to_backup(self) -> None:
+        for lang, expect_sub in (
+            ("zh", "主设备失联，已切换备用设备"),
+            ("en", "Switched to Backup Device"),
+        ):
+            with self.subTest(lang=lang):
+                cfg = self._make_cfg(
+                    language=lang,
+                    ble_backup_device_uuid="22222222-3333-4444-5555-666666666666",
+                    ble_backup_device_name="Backup Phone",
+                    ble_auto_lock_enabled=True,
+                    ble_light_sync_enabled=True,
+                    ble_notify_on_lock=True,
+                    ble_signal_timeout=60,
+                )
+                fake = FakeBLEBackend()
+                fake.screen_locked = False
+                fake.snapshot.update(
+                    bluetooth_state="poweredOn",
+                    bluetooth_auth="allowedAlways",
+                    bluetooth_authorized=True,
+                    manual_primary_override=False,
+                    signal_detected=False,
+                    presence=False,
+                    backup_status={
+                        "signal_detected": True,
+                        "estimated_rssi": -48,
+                        "nearby": True,
+                        "last_seen_at": time.time(),
+                    },
+                )
+                events: list[tuple[str, Optional[int]]] = []
+                notes: list[tuple[str, str]] = []
+                mgr = BLEProximityManager(
+                    lambda: cfg,
+                    lambda ev, rssi: events.append((ev, rssi)),
+                    backend=fake,
+                    notify_callback=lambda sub, body: notes.append((sub, body)),
+                    hid_idle_getter=lambda: 3.0,
+                    remote_active_checker=lambda: False,
+                )
+                try:
+                    with self.assertLogs("lightbar_proximity.ble_proximity", level="INFO") as logs:
+                        fake.emit({
+                            "type": "presence_changed",
+                            "presence": False,
+                            "reason": "lost",
+                            "rssi": None,
+                            "device_role": "primary",
+                        })
+                    self.assertEqual(fake.lock_calls, [])
+                    self.assertFalse(fake.screen_locked)
+                    self.assertEqual(events, [])
+                    self.assertEqual(fake.session_role_overrides, ["auto_backup"])
+                    self.assertEqual(len(notes), 1)
+                    self.assertEqual(notes[0][0], expect_sub)
+                    self.assertTrue(any("已自动切换至备用设备接管" in ln for ln in logs.output))
+                finally:
+                    mgr.shutdown()
+
+    def test_primary_lost_does_not_failover_when_idle_remote_away_or_backup_missing(self) -> None:
+        cases = (
+            ("idle_too_high", {"hid_idle": 25.0}),
+            ("scaled_timeout_idle", {"sig_timeout": 30, "hid_idle": 15.0}),
+            ("remote_active", {"remote": True}),
+            ("away_reason", {"reason": "away"}),
+            ("backup_weak_rssi", {"backup_rssi": -85}),
+            ("backup_stale_seen", {"backup_age": 30.0}),
+            ("backup_missing", {"backup_missing": True}),
+            ("display_asleep", {"display_asleep": True}),
+            ("manual_primary_override", {"manual_primary": True}),
+        )
+        for name, opts in cases:
+            with self.subTest(case=name):
+                cfg = self._make_cfg(
+                    ble_backup_device_uuid="22222222-3333-4444-5555-666666666666",
+                    ble_backup_device_name="Backup Phone",
+                    ble_auto_lock_enabled=True,
+                    ble_light_sync_enabled=True,
+                    ble_notify_on_lock=False,
+                    ble_lock_rssi=-75,
+                    ble_unlock_rssi=-55,
+                    ble_signal_timeout=int(opts.get("sig_timeout", 60)),
+                )
+                fake = FakeBLEBackend()
+                fake.screen_locked = False
+                backup_st: Optional[dict[str, Any]] = None
+                if not opts.get("backup_missing"):
+                    backup_st = {
+                        "signal_detected": True,
+                        "estimated_rssi": int(opts.get("backup_rssi", -48)),
+                        "nearby": True,
+                        "last_seen_at": time.time() - float(opts.get("backup_age", 0.5)),
+                    }
+                fake.snapshot.update(
+                    bluetooth_state="poweredOn",
+                    bluetooth_auth="allowedAlways",
+                    bluetooth_authorized=True,
+                    manual_primary_override=bool(opts.get("manual_primary", False)),
+                    backup_status=backup_st,
+                )
+                events: list[tuple[str, Optional[int]]] = []
+                mgr = BLEProximityManager(
+                    lambda: cfg,
+                    lambda ev, rssi: events.append((ev, rssi)),
+                    backend=fake,
+                    hid_idle_getter=lambda o=opts: float(o.get("hid_idle", 2.0)),
+                    remote_active_checker=lambda o=opts: bool(o.get("remote", False)),
+                )
+                mgr.display_asleep = bool(opts.get("display_asleep", False))
+                try:
+                    fake.emit({
+                        "type": "presence_changed",
+                        "presence": False,
+                        "reason": str(opts.get("reason", "lost")),
+                        "rssi": None,
+                        "device_role": "primary",
+                    })
+                    self.assertEqual(fake.session_role_overrides, [])
+                    self.assertTrue(fake.screen_locked)
+                    self.assertEqual(len(fake.lock_calls), 1)
+                    self.assertEqual(len(events), 1)
+                finally:
+                    mgr.shutdown()
+
+    def test_native_auto_backup_role_does_not_set_manual_override(self) -> None:
+        backend = NativeBLEBackend()
+        try:
+            backend.configure({
+                "enabled": False,
+                "device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC2",
+                "device_name": "Apple Inc. Watch8,3",
+                "backup_device_uuid": "67D6E11B-60E5-AD74-FF81-D0FAD1B64FC3",
+                "backup_device_name": "Apple Inc. iPhone17,1",
+            })
+            time.sleep(0.05)
+            backend.set_session_role("auto_backup")
+            self.assertTrue(
+                _wait_until(
+                    lambda: backend.get_snapshot().get("session_device_role") == "backup",
+                    timeout=1.5,
+                )
+            )
+            snap = backend.get_snapshot()
+            self.assertEqual(snap.get("session_device_role"), "backup")
+            self.assertFalse(snap.get("manual_backup_override"))
+            self.assertEqual(snap.get("auto_backup_reason"), "primary_lost")
         finally:
             backend.shutdown()
 

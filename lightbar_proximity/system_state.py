@@ -276,13 +276,13 @@ def quit_external_bleunlock(disable_login_item: bool = False) -> dict[str, Any]:
                 capture_output=True,
                 timeout=3.0,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("通过 osascript 退出 BLEUnlock 失败: %s", exc)
         if is_bleunlock_running():
             try:
                 subprocess.run(["/usr/bin/pkill", "-x", "BLEUnlock"], capture_output=True, timeout=2.0)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("通过 pkill 终止 BLEUnlock 失败: %s", exc)
     still_running = is_bleunlock_running()
     return {
         "ok": not still_running,
