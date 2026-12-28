@@ -140,14 +140,15 @@ from .display_brightness import ExternalDisplayController
 from .engine import ProximityEngine
 from .ipc import UnixSocketServer, send_request
 from .local_miio import is_valid_token_hex
+from .privacy import sanitize_payload, sanitize_wireless_payload  # noqa: F401
 from .system_state import (
     get_hid_idle_seconds,  # noqa: F401
     is_remote_session_active,  # noqa: F401
     is_screen_locked,
 )
 from .ui_server import DashboardHTTPServer
+from .updater import UpdateManager, detect_app_bundle
 from .wellness import WellnessManager
-from .wireless import WirelessCoordinator, sanitize_wireless_payload  # noqa: F401
 
 _VALID_DASHBOARD_TABS = (
     "lighting",
@@ -155,8 +156,8 @@ _VALID_DASHBOARD_TABS = (
     "rhythm",
     "focus",
     "proximity",
+    "proximityAdv",
     "sensing",
-    "wireless",
     "display",
     "guard",
     "devices",
@@ -519,16 +520,6 @@ class _QuickPanel(NSPanel):
         return False
 
 
-class _WirelessHUDPanel(NSPanel):
-    """无焦点 AirPods / 耳机悬浮横幅：绝不抢占当前输入焦点，不触发 Dock 图标。"""
-
-    def canBecomeKeyWindow(self) -> bool:
-        return False
-
-    def canBecomeMainWindow(self) -> bool:
-        return False
-
-
 _APP_BUNDLE_ID = "io.github.lumi-lightbar.app"
 _STATUS_ITEM_NAME = "Lumi"
 _DASHBOARD_DRAG_HEIGHT = 42.0
@@ -599,9 +590,9 @@ class LightBarDelegate(NSObject):
         ble_mgr = self._state.get("ble_manager")
         if ble_mgr is not None:
             ble_mgr.apply_config(self._state["config"])
-        wireless_coord = self._state.get("wireless_coord")
-        if wireless_coord is not None:
-            wireless_coord.start()
+        updater = self._state.get("updater")
+        if updater is not None:
+            updater.start_background(lambda: bool(self._state["config"].auto_update_enabled))
         ui_server = self._state.get("ui_server")
         if ui_server is not None:
             ui_server.start()
@@ -705,12 +696,9 @@ class LightBarDelegate(NSObject):
         ble_mgr = self._state.get("ble_manager")
         if ble_mgr is not None:
             ble_mgr.shutdown()
-        wireless_coord = self._state.get("wireless_coord")
-        if wireless_coord is not None:
-            wireless_coord.stop()
-        hud_timer = self._state.get("wireless_hud_timer")
-        if hud_timer is not None:
-            hud_timer.cancel()
+        updater = self._state.get("updater")
+        if updater is not None:
+            updater.stop()
         lock_fd = self._state.get("lock_fd")
         if lock_fd is not None:
             try:
@@ -987,16 +975,6 @@ class LightBarDelegate(NSObject):
         ble_mgr = self._state.get("ble_manager")
         if ble_mgr is not None:
             ble_mgr.on_system_wake()
-        wireless_coord = self._state.get("wireless_coord")
-        if wireless_coord is not None:
-            def _wake_wireless() -> None:
-                if not self._state["stop_event"].is_set():
-                    wireless_coord.refresh(force=True)
-                    AppHelper.callAfter(self._refresh_ui_on_main)
-
-            t = threading.Timer(1.8, _wake_wireless)
-            t.daemon = True
-            t.start()
 
     def onScreensaverStart_(self, notification) -> None:
         ble_mgr = self._state.get("ble_manager")
@@ -1094,142 +1072,6 @@ class LightBarDelegate(NSObject):
 
     def onMenuOpenDashboard_(self, sender) -> None:
         self._open_dashboard_window()
-
-    @objc.python_method
-    def _show_wireless_hud(self, dev: dict[str, Any]) -> None:
-        """在屏幕右上角展示无焦点毛玻璃耳机电量横幅（3.8 秒自动消隐，绝不打断输入或驻留 Dock）。"""
-        if not isinstance(dev, dict):
-            return
-        self._ensure_accessory_no_dock()
-        cfg: AppConfig = self._state["config"]
-        lang = resolve_language(cfg.language)
-
-        hud_w = 304.0
-        hud_h = 74.0
-        panel = self._state.get("wireless_hud_panel")
-        if panel is None:
-            rect = NSMakeRect(0, 0, hud_w, hud_h)
-            panel = _WirelessHUDPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-                rect,
-                NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel,
-                NSBackingStoreBuffered,
-                False,
-            )
-            panel.setOpaque_(False)
-            panel.setBackgroundColor_(NSColor.clearColor())
-            panel.setHasShadow_(True)
-            panel.setLevel_(NSFloatingWindowLevel)
-            panel.setHidesOnDeactivate_(False)
-            panel.setReleasedWhenClosed_(False)
-            panel.setIgnoresMouseEvents_(True)
-            try:
-                panel.setBecomesKeyOnlyIfNeeded_(True)
-            except Exception as exc:
-                logger.debug("设置无线 HUD 面板 key 策略失败: %s", exc)
-            panel.setCollectionBehavior_(
-                NSWindowCollectionBehaviorCanJoinAllSpaces
-                | NSWindowCollectionBehaviorFullScreenAuxiliary
-                | NSWindowCollectionBehaviorTransient
-            )
-
-            effect = NSVisualEffectView.alloc().initWithFrame_(rect)
-            effect.setMaterial_(NSVisualEffectMaterialPopover)
-            effect.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
-            effect.setState_(NSVisualEffectStateActive)
-            effect.setMaskImage_(_make_popover_mask_image(16.0))
-            effect.setWantsLayer_(True)
-            effect.layer().setCornerRadius_(16.0)
-            effect.layer().setMasksToBounds_(True)
-            panel.setContentView_(effect)
-
-            icon_view = NSImageView.alloc().initWithFrame_(NSMakeRect(16, 17, 40, 40))
-            icon_view.setImageScaling_(NSImageScaleProportionallyUpOrDown)
-            sym = (
-                NSImage.imageWithSystemSymbolName_accessibilityDescription_("airpodspro", "AirPods")
-                or NSImage.imageWithSystemSymbolName_accessibilityDescription_("headphones", "Headphones")
-            )
-            if sym is not None:
-                sym.setTemplate_(True)
-                icon_view.setImage_(sym)
-            effect.addSubview_(icon_view)
-
-            title_lbl = NSTextField.labelWithString_("")
-            title_lbl.setFrame_(NSMakeRect(66, 40, 222, 20))
-            title_lbl.setFont_(NSFont.boldSystemFontOfSize_(13.5))
-            title_lbl.setTextColor_(NSColor.labelColor())
-            effect.addSubview_(title_lbl)
-
-            sub_lbl = NSTextField.labelWithString_("")
-            sub_lbl.setFrame_(NSMakeRect(66, 16, 224, 18))
-            try:
-                sub_lbl.setFont_(NSFont.monospacedDigitSystemFontOfSize_weight_(12.0, 0.0))
-            except Exception:
-                sub_lbl.setFont_(NSFont.systemFontOfSize_(12.0))
-            sub_lbl.setTextColor_(NSColor.secondaryLabelColor())
-            effect.addSubview_(sub_lbl)
-
-            self._state["wireless_hud_panel"] = panel
-            self._state["wireless_hud_title"] = title_lbl
-            self._state["wireless_hud_sub"] = sub_lbl
-
-        name = str(dev.get("name") or "AirPods")
-        parts: list[str] = []
-        if dev.get("is_airpods"):
-            lb = dev.get("left_battery")
-            rb = dev.get("right_battery")
-            cb = dev.get("case_battery")
-            if isinstance(lb, int):
-                chg_s = "⚡" if dev.get("left_charging") else ""
-                parts.append(f"{_tr(lang, '左耳', 'L')} {lb}%{chg_s}")
-            if isinstance(rb, int):
-                chg_s = "⚡" if dev.get("right_charging") else ""
-                parts.append(f"{_tr(lang, '右耳', 'R')} {rb}%{chg_s}")
-            if isinstance(cb, int):
-                chg_s = "⚡" if dev.get("case_charging") else ""
-                parts.append(f"{_tr(lang, '盒', 'Case')} {cb}%{chg_s}")
-        elif isinstance(dev.get("battery"), int):
-            parts.append(f"{_tr(lang, '电量', 'Battery')} {int(dev['battery'])}%")
-
-        status_tag = (
-            _tr(lang, "已接入 Mac 音频", "Connected to Mac")
-            if dev.get("is_default_output") or dev.get("audio_connected")
-            else _tr(lang, "在附近", "Nearby")
-        )
-        subtitle_str = " · ".join(parts) if parts else status_tag
-        title_str = f"{name} · {status_tag}" if parts else name
-
-        self._state["wireless_hud_title"].setStringValue_(title_str)
-        self._state["wireless_hud_sub"].setStringValue_(subtitle_str)
-
-        _, _, vf = self._status_anchor()
-        x = vf.origin.x + vf.size.width - hud_w - 16.0
-        y = vf.origin.y + vf.size.height - hud_h - 10.0
-        panel.setFrame_display_(NSMakeRect(x, y, hud_w, hud_h), True)
-        if self._resolved_dark():
-            panel.setAppearance_(NSAppearance.appearanceNamed_("NSAppearanceNameDarkAqua"))
-        else:
-            panel.setAppearance_(NSAppearance.appearanceNamed_("NSAppearanceNameAqua"))
-        panel.setAlphaValue_(1.0)
-        panel.orderFrontRegardless()
-        self._ensure_accessory_no_dock()
-
-        prev_timer = self._state.get("wireless_hud_timer")
-        if prev_timer is not None:
-            prev_timer.cancel()
-
-        def _dismiss() -> None:
-            self._state["wireless_hud_timer"] = None
-            def _hide_main() -> None:
-                p = self._state.get("wireless_hud_panel")
-                if p is not None and p.isVisible():
-                    p.orderOut_(None)
-                self._ensure_accessory_no_dock()
-            AppHelper.callAfter(_hide_main)
-
-        t = threading.Timer(3.8, _dismiss)
-        t.daemon = True
-        self._state["wireless_hud_timer"] = t
-        t.start()
 
     def onMenuToggleBlePause_(self, sender) -> None:
         cur_cfg: AppConfig = self._state["config"]
@@ -1927,7 +1769,6 @@ class LightBarDelegate(NSObject):
             if desired_icon_mode != getattr(self, "_last_icon_mode", None):
                 self._set_status_icon(desired_icon_mode)
             wellness_mgr: Optional[WellnessManager] = self._state.get("wellness")
-            wireless_coord: Optional[WirelessCoordinator] = self._state.get("wireless_coord")
             label_parts: list[str] = []
             cue_active = False
             focus_lbl = ""
@@ -1939,10 +1780,6 @@ class LightBarDelegate(NSObject):
                 cue_active = wellness_mgr.cue.is_visual_cue_active(now_m)
             if focus_lbl:
                 label_parts.append(focus_lbl)
-            elif cfg.menubar_show_min_battery and wireless_coord is not None:
-                min_batt = wireless_coord.get_state().get("min_battery_percent")
-                if isinstance(min_batt, int):
-                    label_parts.append(f"{min_batt}%")
             menubar_label = " · ".join(label_parts)
             tip_suffix = _tr(lang, " · 护眼/休息提醒中", " · Rest cue active") if cue_active else ""
             if not can_control:
@@ -2039,12 +1876,12 @@ class LightBarDelegate(NSObject):
             )
             self._ambient_line_item.setTitle_(
                 f"{_tr(lang, '光线', 'Ambient')}: ≈{int(round(ambient_lux))} lx · "
-                f"{_tr(lang, '阈值', 'Gate')} {int(round(cfg.bright_lux_threshold))} lx{b_text}"
+                f"{_tr(lang, '阈值', 'Gate')} {int(round(cfg.als_gate_lux))} lx{b_text}"
             )
         else:
             self._ambient_line_item.setTitle_(
                 f"{_tr(lang, '光线: 传感器未就绪', 'Ambient: Sensor unavailable')} · "
-                f"{_tr(lang, '阈值', 'Gate')} {int(round(cfg.bright_lux_threshold))} lx"
+                f"{_tr(lang, '阈值', 'Gate')} {int(round(cfg.als_gate_lux))} lx"
             )
 
         self._apply_theme_appearance()
@@ -2286,6 +2123,7 @@ def run_menubar_daemon(show_controls: bool = False) -> int:
         initial_screen_locked=initial_locked,
         als_gate_enabled=cfg.als_gate_enabled,
         bright_lux_threshold=cfg.bright_lux_threshold,
+        als_gate_lux=cfg.als_gate_lux,
         block_remote_unlock=cfg.block_remote_unlock,
         remote_intruded_rssi_threshold=cfg.remote_intruded_rssi_threshold,
         clamshell_mode_enabled=cfg.clamshell_mode_enabled,
@@ -2308,7 +2146,6 @@ def run_menubar_daemon(show_controls: bool = False) -> int:
         display_controller=display_controller,
         wellness=wellness,
         initial_clamshell=initial_clamshell,
-        initial_wireless_poll_ts=time.monotonic(),
     )
 
     runtime = DaemonRuntime(state, env=sys.modules[__name__])
@@ -2322,13 +2159,8 @@ def run_menubar_daemon(show_controls: bool = False) -> int:
     )
     state["ble_manager"] = ble_manager
 
-    wireless_coord = WirelessCoordinator(
-        cfg=state["config"],
-        on_state_changed=runtime.schedule_ui_refresh,
-        on_low_battery=runtime.on_wireless_low_battery,
-        on_hud_event=runtime.on_wireless_hud,
-    )
-    state["wireless_coord"] = wireless_coord
+    updater = UpdateManager(__version__, app_path=detect_app_bundle())
+    state["updater"] = updater
 
     ui_server = DashboardHTTPServer(
         state_provider=lambda: build_ui_state(runtime),

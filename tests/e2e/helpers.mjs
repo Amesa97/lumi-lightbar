@@ -16,7 +16,7 @@ export function sleep(ms) {
 export async function openDashboard(
   browser,
   server,
-  { viewport = VIEWPORTS.DESKTOP, colorScheme = "light", queryTab = null, isolated = true } = {},
+  { viewport = VIEWPORTS.DESKTOP, colorScheme = "light", queryTab = null, isolated = true, keepSplash = false } = {},
 ) {
   const page = await browser.newPage({
     width: viewport.width,
@@ -33,7 +33,31 @@ export async function openDashboard(
     readyExpr:
       'typeof window.__lbSelectTab === "function" && (document.getElementById("lampTitle")?.textContent?.trim() || "").length > 0 && document.documentElement.hasAttribute("data-theme")',
   });
+  if (!keepSplash) await dismissSplash(page);
   return page;
+}
+
+/* v1.8 双板块：侧边栏只显示当前板块的页面；目标页在另一板块时先点分段切换 */
+export async function gotoTab(page, tab) {
+  const sel = `.nav-btn[data-tab="${tab}"]`;
+  const info = await page.evaluate(`(() => {
+    const b = document.querySelector(${JSON.stringify(sel)});
+    return b ? { hidden: b.hidden, module: b.getAttribute("data-module") || "" } : null;
+  })()`);
+  if (info && info.hidden && info.module) {
+    await page.click(`.module-seg-btn[data-module="${info.module}"]`);
+    await page.waitFor(`!document.querySelector(${JSON.stringify(sel)}).hidden`, { timeoutMs: 4000 });
+  }
+  await page.click(sel);
+}
+
+/* 不带 ?tab= 打开时会先显示「光感 / 随身」分屏首页；功能测试直接进入桌面页 */
+export async function dismissSplash(page) {
+  await page.evaluate(`(() => {
+    const sp = document.getElementById("moduleSplash");
+    if (sp && !sp.hidden && typeof window.__lbSelectTab === "function") window.__lbSelectTab("lighting");
+    return true;
+  })()`);
 }
 
 export async function openPopover(
@@ -52,9 +76,9 @@ export async function openPopover(
     ? server.popoverUrl
     : `${server.baseUrl}/popover?token=${server.token}`;
   await page.goto(targetUrl, {
-    waitForSelector: "#popLampName",
+    waitForSelector: "#popLampCard",
     readyExpr:
-      'typeof window.__lbRefresh === "function" && (document.getElementById("popLampName")?.textContent?.trim() || "").length > 0 && document.documentElement.hasAttribute("data-theme")',
+      'typeof window.__lbRefresh === "function" && document.documentElement.classList.contains("is-ready") && document.documentElement.hasAttribute("data-theme")',
   });
   return page;
 }
@@ -83,7 +107,7 @@ export async function assertNoHorizontalOverflow(page, label = "view") {
     if (doc.scrollWidth > doc.clientWidth + 1) {
       issues.push(\`document scrollWidth=\${doc.scrollWidth} > clientWidth=\${doc.clientWidth}\`);
     }
-    for (const sel of [".workspace", ".drawer-body", "#popRoot"]) {
+    for (const sel of [".workspace", "#popRoot"]) {
       const el = document.querySelector(sel);
       if (!el) continue;
       const st = getComputedStyle(el);
@@ -103,14 +127,16 @@ export async function assertNoTextClipping(page, label = "view") {
       "button",
       ".nav-btn",
       ".auto-pill-btn",
-      ".pop-scene-btn",
+      ".pop-pill",
+      ".pop-blk-title-btn",
+      ".pop-power-btn",
+      ".pop-update-btn",
+      ".pop-menu-item",
       ".scene-btn",
       ".chip-btn",
       ".seg-btn",
       ".rule-title",
       ".card-title",
-      ".pop-group-label",
-      ".pop-focus-sub",
       ".nested-summary",
       "h1",
     ];
@@ -234,7 +260,7 @@ export async function assertI18nIntegrity(page, expectedLang, label = "view") {
       { sel: "#breakStatusSummary", allowFixtures: false },
       { sel: "#rhythmNowSub", allowFixtures: false },
       { sel: "#bleSelectedName", allowFixtures: true },
-      { sel: ".pop-w-row", allowFixtures: true },
+      { sel: "#popGuardSub", allowFixtures: true },
       { sel: ".light-group-card", allowFixtures: true },
     ];
     for (const spec of dynamicSpecs) {
@@ -286,23 +312,54 @@ export async function assertPopoverIntegrity(page, label = "popover") {
     const pick = (r) => r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null;
     const iw = window.innerWidth;
     const ih = window.innerHeight;
-    const foot = document.querySelector(".pop-footer");
-    const footBtn = document.getElementById("footDashBtn");
+    const brand = document.getElementById("popBrandBtn");
+    const moreBtn = document.getElementById("popMoreBtn");
+    const glow = document.getElementById("popLampCard");
+    const guard = document.getElementById("popGuardCard");
+    const upd = document.getElementById("popUpdateBar");
     const menu = document.getElementById("popMoreMenu");
-    const fr = foot ? pick(foot.getBoundingClientRect()) : null;
-    const fbr = footBtn ? pick(footBtn.getBoundingClientRect()) : null;
-    const mr = menu && !menu.hidden ? pick(menu.getBoundingClientRect()) : null;
-    return { iw, ih, fr, fbr, mr };
+    return {
+      iw,
+      ih,
+      noLegacyFooter: !document.querySelector(".pop-footer") && !document.getElementById("footDashBtn"),
+      noLegacyFocusCard: !document.getElementById("popFocusCard"),
+      brand: brand ? pick(brand.getBoundingClientRect()) : null,
+      moreBtn: moreBtn ? pick(moreBtn.getBoundingClientRect()) : null,
+      glow: glow ? pick(glow.getBoundingClientRect()) : null,
+      guard: guard ? pick(guard.getBoundingClientRect()) : null,
+      glowBg: glow ? getComputedStyle(glow).backgroundImage : "",
+      guardBg: guard ? getComputedStyle(guard).backgroundImage : "",
+      upd: upd && !upd.hidden ? pick(upd.getBoundingClientRect()) : null,
+      mr: menu && !menu.hidden ? pick(menu.getBoundingClientRect()) : null,
+    };
   })()`);
-  assert.ok(info.fr && info.fbr, `Missing .pop-footer/#footDashBtn on ${label}`);
-  assert.ok(info.fr.height >= 34, `.pop-footer height too small on ${label}: ${info.fr.height}`);
+  assert.equal(info.noLegacyFooter, true, `Unexpected legacy .pop-footer/#footDashBtn on ${label}`);
+  assert.equal(info.noLegacyFocusCard, true, `Unexpected legacy #popFocusCard on ${label}`);
+  assert.ok(info.brand && info.moreBtn && info.glow && info.guard, `Missing header or gradient cards on ${label}`);
+  assert.ok(info.glowBg.includes("linear-gradient"), `Expected #popLampCard linear-gradient on ${label}, got ${info.glowBg}`);
+  assert.ok(info.guardBg.includes("linear-gradient"), `Expected #popGuardCard linear-gradient on ${label}, got ${info.guardBg}`);
+  for (const [name, r] of [
+    ["#popLampCard", info.glow],
+    ["#popGuardCard", info.guard],
+  ]) {
+    assert.ok(
+      r.width >= 240 && r.height >= 80 && r.left >= 0 && r.right <= info.iw + 1 && r.top >= 0 && r.bottom <= info.ih + 2,
+      `${name} out of bounds on ${label}: ${JSON.stringify(r)} iw=${info.iw} ih=${info.ih}`,
+    );
+  }
   assert.ok(
-    info.fbr.bottom <= info.ih + 2 &&
-      info.fbr.top >= 0 &&
-      info.fbr.left >= 0 &&
-      info.fbr.right <= info.iw + 1,
-    `#footDashBtn outside viewport on ${label}: ${JSON.stringify(info.fbr)} iw=${info.iw} ih=${info.ih}`,
+    info.brand.bottom <= info.glow.top + 2 && info.glow.bottom <= info.guard.top + 2,
+    `Cards overlapping vertically on ${label}: brand=${info.brand.bottom}, glow=${info.glow.top}..${info.glow.bottom}, guard=${info.guard.top}`,
   );
+  if (info.upd) {
+    assert.ok(
+      info.upd.top >= info.guard.bottom - 1 &&
+        info.upd.left >= 0 &&
+        info.upd.right <= info.iw + 1 &&
+        info.upd.bottom <= info.ih + 2,
+      `#popUpdateBar outside viewport on ${label}: ${JSON.stringify(info.upd)} iw=${info.iw} ih=${info.ih}`,
+    );
+  }
   if (info.mr) {
     assert.ok(
       info.mr.top >= 0 && info.mr.left >= 0 && info.mr.right <= info.iw + 1 && info.mr.bottom <= info.ih + 1,

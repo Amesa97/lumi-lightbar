@@ -4,17 +4,17 @@ Requirement-driven, opaque-box E2E test suite for **Lumi** (`lumi-lightbar`) exe
 
 ## Structure
 
-- `mock_ui_server.py` — Thread-safe, zero-disk/zero-network/zero-hardware mock daemon wrapping `DashboardHTTPServer`, reusing `AppConfig`, `validate_config_values`, `resolve_language`, `LumiRhythmEngine`, and `ambient` math. Named without `test_` prefix so `python -m unittest discover` does not collect it.
+- `mock_ui_server.py` — Thread-safe, zero-disk/zero-network/zero-hardware mock daemon wrapping `DashboardHTTPServer`, reusing `AppConfig`, `validate_config_values`, `resolve_language`, `LumiRhythmEngine`, `updater.is_newer`, and `ambient` math. Named without `test_` prefix so `python -m unittest discover` does not collect it.
 - `server_harness.mjs` — Python discovery, `mock_ui_server.py` subprocess lifecycle & cleanup, HTTP/test-control helpers (`__test_set_state`, `__test_reset`, `__test_shutdown`, `__test_get_log`).
 - `cdp_client.mjs` — Zero-dependency Node 24 Chromium CDP driver (`CdpBrowser`, `CdpPage`), Chromium discovery (`LUMI_CHROME_BIN` -> Playwright cache -> system Chrome), runtime error collectors (`console.error`, `Runtime.exceptionThrown`, HTTP `>=500`, `Network.loadingFailed`), and cleanup guards.
-- `helpers.mjs` — Target viewports (`POPOVER: 328x504`, `DESKTOP: 956x784`, `COMPACT: 760x620`), adaptive `<details>` expansion (`ensureDetailsOpenFor`), overflow/clipping/i18n/drag-strip invariants, and `INCLUDE_M1` gating.
-- `http_api.test.mjs` — **13 tests** (`T1-39..43`, `T2-36..43`): pure HTTP auth, static asset whitelist, token injection, JSON/route validation, concurrency stress, and error handling (runs even without Chromium).
-- `tier1_features.test.mjs` — **38 tests** (`T1-01..38`): Tier 1 feature coverage across Popover & all 5 Dashboard tabs (`REQ-1..REQ-7`).
-- `tier2_boundaries.test.mjs` — **35 tests** (`T2-01..35`): Tier 2 boundary values, error paths, and edge cases (`REQ-1..REQ-7`).
-- `tier3_matrix.test.mjs` — **20 tests** (`T3-01..20`): Pairwise layout & state matrix (`zh`/`en` × `light`/`dark` × `328x504`/`956x784`/`760x620`, `?embed=1`, Popover ↔ Dashboard sync, deep-links, collapsible persistence).
-- `tier4_journeys.test.mjs` — **7 tests** (`T4-01..07`): Multi-step real-world user journeys enforcing zero `console.error`, zero `pageerror`, zero HTTP `>=500`, and zero horizontal overflow.
+- `helpers.mjs` — Target viewports (`POPOVER: 328x504`, `DESKTOP: 956x784`, `COMPACT: 760x620`), module-aware `gotoTab` & `dismissSplash`, adaptive `<details>` expansion (`ensureDetailsOpenFor`), two-solid-gradient-card Popover integrity (`assertPopoverIntegrity`), overflow/clipping/i18n/drag-strip invariants, and `INCLUDE_M1` gating.
+- `http_api.test.mjs` — **16 tests** (`T1-39..44`, `T2-36..45`): pure HTTP auth, static asset whitelist, token injection, JSON/route validation, HTTP/1.1 keep-alive framing, `UpdateManager` action contract, concurrency stress, and error handling (runs even without Chromium).
+- `tier1_features.test.mjs` — **38 tests** (`T1-01..38`): Tier 1 feature coverage across the two-solid-gradient-card Popover (`#popLampCard` warm amber `光感` + `#popGuardCard` cool indigo `随身` + `#popUpdateBar`), all 6 Dashboard tabs (`lighting`, `rhythm`, `devices`, `proximity`, `proximityAdv`, `settings`), split lux gate (`als_gate_lux` vs `bright_lux_threshold`), and in-app auto-update (`REQ-1..REQ-7`).
+- `tier2_boundaries.test.mjs` — **44 tests** (`T2-01..35`, `T2-46..54`): Tier 2 boundary values, error paths, config rollback, and edge cases (`REQ-1..REQ-7`).
+- `tier3_matrix.test.mjs` — **21 tests** (`T3-01..21`): Pairwise layout & state matrix (`zh`/`en` × `light`/`dark` × `328x504`/`956x784`/`760x620` across all 6 tabs, `?embed=1`, Popover ↔ Dashboard sync, deep-links, collapsible persistence).
+- `tier4_journeys.test.mjs` — **8 tests** (`T4-01..08`): Multi-step real-world user journeys (onboarding, dual-module split home & color transitions, focus/rhythm, display curves, presence & auto-update, offline LAN recovery, settings/i18n) enforcing zero `console.error`, zero `pageerror`, zero HTTP `>=500`, and zero horizontal overflow.
 
-**Total: 113 tests across Tiers 1–4.**
+**Total: 127 tests across Tiers 1–4.**
 
 ## Running
 
@@ -34,4 +34,4 @@ node --test tests/e2e/http_api.test.mjs
 - `LUMI_CHROME_BIN` — Explicit path to Chromium / `chrome-headless-shell` executable.
 - `LUMI_REQUIRE_CHROME=1` — Fail instead of skipping if no Chromium binary is found.
 - `LUMI_PYTHON_BIN` — Explicit path to Python 3.11+ interpreter.
-- `E2E_INCLUDE_M1=1` / `E2E_STRICT_M1=1` — Enable assertions for M1 UI fixes and new controls (`Open at Login`, `data-no-busy` on secondary sliders, paired drag fix, custom focus validation, wireless error propagation, `grp_default` alignment, etc.).
+- `E2E_INCLUDE_M1=1` / `E2E_STRICT_M1=1` — Enable assertions for M1 UI fixes and controls (`Open at Login`, `data-no-busy` on secondary sliders, paired drag fix, custom focus validation, English error localization, `grp_default` alignment, etc.).

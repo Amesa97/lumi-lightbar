@@ -30,12 +30,10 @@ echo "==> Building $APP_DIR (Lumi v$VERSION)"
 bash "$SCRIPT_DIR/build_native.sh"
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" \
-    "$APP_DIR/Contents/Resources/ThirdPartyLicenses/BLEUnlock" \
-    "$APP_DIR/Contents/Resources/ThirdPartyLicenses/WirelessProtocols"
+    "$APP_DIR/Contents/Resources/ThirdPartyLicenses/BLEUnlock"
 cp "$PY_STUB" "$APP_DIR/Contents/MacOS/lumi-python"
 cp "$PROJECT_DIR/assets/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 cp "$PROJECT_DIR/ThirdPartyLicenses/BLEUnlock/LICENSE" "$APP_DIR/Contents/Resources/ThirdPartyLicenses/BLEUnlock/LICENSE"
-cp "$PROJECT_DIR/ThirdPartyLicenses/WirelessProtocols/NOTICE.md" "$APP_DIR/Contents/Resources/ThirdPartyLicenses/WirelessProtocols/NOTICE.md"
 
 cat > "$APP_DIR/Contents/MacOS/Lumi" <<EOF
 #!/bin/bash

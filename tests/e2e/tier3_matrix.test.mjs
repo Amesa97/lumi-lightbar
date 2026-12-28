@@ -14,6 +14,7 @@ import {
   assertI18nIntegrity,
   assertDragStripClearance,
   assertPopoverIntegrity,
+  gotoTab,
 } from "./helpers.mjs";
 
 const chrome = checkChromeAvailability();
@@ -53,8 +54,12 @@ describe(
       ["T3-04", "en", "dark"],
     ];
     for (const [tid, lang, theme] of popCombos) {
-      it(`${tid}: Popover (328x504) layout, clipping, and i18n integrity for ${lang}/${theme}`, async () => {
-        await server.testSetState({ language: lang, ui_theme: theme });
+      it(`${tid}: Popover (328x504) two-block layout, clipping, and i18n integrity for ${lang}/${theme}`, async () => {
+        await server.testSetState({
+          language: lang,
+          ui_theme: theme,
+          update: { state: "ready", latest_version: "2.1.0", can_install: true },
+        });
         const page = await openPopover(browser, server, {
           viewport: VIEWPORTS.POPOVER,
           colorScheme: theme,
@@ -63,6 +68,10 @@ describe(
           assert.equal(
             await page.evaluate(`document.documentElement.getAttribute("data-theme")`),
             theme,
+          );
+          assert.equal(
+            await page.evaluate(`!document.getElementById("popGuardCard").hidden && !document.getElementById("popUpdateBar").hidden`),
+            true,
           );
           await assertI18nIntegrity(page, lang, `${tid} pop`);
           await assertNoHorizontalOverflow(page, `${tid} pop`);
@@ -88,7 +97,7 @@ describe(
       ["T3-08", "en", "dark"],
     ];
     for (const [tid, lang, theme] of deskCombos) {
-      it(`${tid}: Dashboard Desktop (956x784) all 5 tabs + open drawer for ${lang}/${theme}`, async () => {
+      it(`${tid}: Dashboard Desktop (956x784) all 6 tabs for ${lang}/${theme}`, async () => {
         await server.testSetState({ language: lang, ui_theme: theme, rhythm_enabled: true });
         const page = await openDashboard(browser, server, {
           viewport: VIEWPORTS.DESKTOP,
@@ -100,8 +109,8 @@ describe(
             theme,
           );
 
-          for (const tab of ["lighting", "rhythm", "proximity", "devices", "settings"]) {
-            await page.click(`.nav-btn[data-tab="${tab}"]`);
+          for (const tab of ["lighting", "rhythm", "devices", "proximity", "proximityAdv", "settings"]) {
+            await gotoTab(page, tab);
             await page.waitFor(`document.getElementById("tab-${tab}").classList.contains("active")`);
             await assertI18nIntegrity(page, lang, `${tid} ${tab}`);
             await assertNoHorizontalOverflow(page, `${tid} ${tab}`);
@@ -109,23 +118,22 @@ describe(
             await assertDragStripClearance(page, `${tid} ${tab}`);
           }
 
-          // Check #rhythmCurveSvg & #displayCurveSvg non-zero boxes
-          await page.click('.nav-btn[data-tab="rhythm"]');
+          // Check #rhythmCurveSvg non-zero box on #tab-rhythm
+          await gotoTab(page, "rhythm");
           const rhyBox = await page.evaluate(
             `(() => { const r = document.getElementById("rhythmCurveSvg").getBoundingClientRect(); return { width: r.width, height: r.height }; })()`,
           );
           assert.ok(rhyBox.width > 100 && rhyBox.height > 40);
 
-          // Open #autoRulesDrawer on lighting tab and check overflow + SVG
-          await page.click('.nav-btn[data-tab="lighting"]');
-          await page.click("#openAutoDrawerBtn");
-          await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
-          await assertI18nIntegrity(page, lang, `${tid} drawer`);
-          await assertNoHorizontalOverflow(page, `${tid} drawer`);
-          const lampSvgBox = await page.evaluate(
-            `(() => { const r = document.getElementById("lampCurveSvg").getBoundingClientRect(); return { width: r.width, height: r.height }; })()`,
-          );
-          assert.ok(lampSvgBox.width > 100 && lampSvgBox.height > 40);
+          // Check #lampCurveSvg & #displayCurveSvg non-zero boxes directly inside #curveSection on #tab-devices
+          await gotoTab(page, "devices");
+          const curveBoxes = await page.evaluate(`(() => {
+            const lr = document.getElementById("lampCurveSvg").getBoundingClientRect();
+            const dr = document.getElementById("displayCurveSvg").getBoundingClientRect();
+            return { lw: lr.width, lh: lr.height, dw: dr.width, dh: dr.height };
+          })()`);
+          assert.ok(curveBoxes.lw > 100 && curveBoxes.lh > 40);
+          assert.ok(curveBoxes.dw > 100 && curveBoxes.dh > 40);
           page.assertZeroErrors(tid);
         } finally {
           await page.close();
@@ -153,8 +161,8 @@ describe(
           );
           assert.equal(cols, 1, `Expected 1-column collapse at 760px width, got ${cols}`);
 
-          for (const tab of ["lighting", "rhythm", "proximity", "devices", "settings"]) {
-            await page.click(`.nav-btn[data-tab="${tab}"]`);
+          for (const tab of ["lighting", "rhythm", "devices", "proximity", "proximityAdv", "settings"]) {
+            await gotoTab(page, tab);
             await page.waitFor(`document.getElementById("tab-${tab}").classList.contains("active")`);
             await assertI18nIntegrity(page, lang, `${tid} ${tab}`);
             await assertNoHorizontalOverflow(page, `${tid} ${tab}`);
@@ -205,7 +213,7 @@ describe(
         await dash.evaluate(`window.__lbRefresh()`);
         await dash.waitFor('document.documentElement.lang === "en"');
 
-        await dash.click('.nav-btn[data-tab="settings"]');
+        await gotoTab(dash, "settings");
         await dash.click('#themeSeg [data-theme="dark"]');
         await dash.waitFor('document.documentElement.getAttribute("data-theme") === "dark"');
 
@@ -220,38 +228,42 @@ describe(
       }
     });
 
-    it("T3-15: Popover <-> Dashboard Focus Timer sync (M1 userPickedFocusMin reset + live running sync)", async () => {
+    it("T3-15: Popover <-> Dashboard Focus Timer sync (#popFocusPillBtn/#popFocusStopBtn <-> #tab-rhythm)", async () => {
       const pop = await openPopover(browser, server);
       const dash = await openDashboard(browser, server);
       try {
-        // Pick 45m in Popover -> Dashboard sees default_minutes = 45
-        await pop.click('#popFocusDurChips [data-fmin="45"]');
-        await pop.waitFor('!window.LumiClient.isBusy()');
-        await dash.click('.nav-btn[data-tab="rhythm"]');
-        await dash.evaluate(`window.__lbRefresh()`);
-        await dash.waitFor(
-          'document.querySelector(\'#focusPresetRow [data-focus-min="45"]\').classList.contains("active")',
+        // Pick 45m in Dashboard -> Popover #popFocusLabel reflects 45m
+        await gotoTab(dash, "rhythm");
+        await dash.click('#focusPresetRow [data-focus-min="45"]');
+        await dash.waitFor('!window.LumiClient.isBusy()');
+        await pop.evaluate(`window.__lbRefresh()`);
+        await pop.waitFor(
+          'document.getElementById("popFocusLabel").textContent.trim() === "专注 45m"',
         );
 
-        // Start Focus in Dashboard -> Popover sees running clock
-        await dash.click("#focusStartBtn");
+        // Start Focus via Popover #popFocusPillBtn -> Dashboard sees running clock
+        await pop.click("#popFocusPillBtn");
+        await pop.waitFor('!document.getElementById("popFocusClock").hidden && !document.getElementById("popFocusStopBtn").hidden');
+        await dash.evaluate(`window.__lbRefresh()`);
         await dash.waitFor('!document.getElementById("focusPauseBtn").hidden');
-        await pop.evaluate(`window.__lbRefresh()`);
-        await pop.waitFor('!document.getElementById("popFocusClock").hidden');
 
-        // Stop Focus in Popover; under M1, selecting 25m in Dashboard reflects back to Popover even after prior pick
+        // Pause Focus via Popover #popFocusPillBtn -> Dashboard sees #focusResumeBtn
+        await pop.click("#popFocusPillBtn");
+        await pop.waitFor('document.getElementById("popFocusLabel").textContent.trim() === "已暂停"');
+        await dash.evaluate(`window.__lbRefresh()`);
+        await dash.waitFor('!document.getElementById("focusResumeBtn").hidden');
+
+        // Stop Focus in Popover; selecting 25m in Dashboard reflects back to Popover #popFocusLabel
         await pop.click("#popFocusStopBtn");
-        await pop.waitFor('document.getElementById("popFocusClock").hidden');
-        if (INCLUDE_M1) {
-          await dash.evaluate(`window.__lbRefresh()`);
-          await dash.waitFor('!document.getElementById("focusStartBtn").hidden');
-          await dash.click('#focusPresetRow [data-focus-min="25"]');
-          await dash.waitFor('!window.LumiClient.isBusy()');
-          await pop.evaluate(`window.__lbRefresh()`);
-          await pop.waitFor(
-            'document.querySelector(\'#popFocusDurChips [data-fmin="25"]\').classList.contains("active")',
-          );
-        }
+        await pop.waitFor('document.getElementById("popFocusClock").hidden && document.getElementById("popFocusStopBtn").hidden');
+        await dash.evaluate(`window.__lbRefresh()`);
+        await dash.waitFor('!document.getElementById("focusStartBtn").hidden');
+        await dash.click('#focusPresetRow [data-focus-min="25"]');
+        await dash.waitFor('!window.LumiClient.isBusy()');
+        await pop.evaluate(`window.__lbRefresh()`);
+        await pop.waitFor(
+          'document.getElementById("popFocusLabel").textContent.trim() === "专注 25m"',
+        );
 
         pop.assertZeroErrors("T3-15 pop");
         dash.assertZeroErrors("T3-15 dash");
@@ -265,25 +277,28 @@ describe(
       const pop = await openPopover(browser, server);
       const dash = await openDashboard(browser, server);
       try {
-        await pop.click("#popSceneWork");
-        await pop.waitFor('document.getElementById("popSceneWork").classList.contains("active")');
+        await pop.setRangeValue("#popBrightSlider", 76, { commit: true });
+        await pop.waitFor('!document.getElementById("popRestoreBtn").hidden');
+        await pop.waitFor('!window.LumiClient.isBusy()');
 
         await dash.evaluate(`window.__lbRefresh()`);
+        await dash.waitFor('document.getElementById("lampBrightSlider").value === "76"');
+
+        // Apply Work scene in Dashboard -> syncs brightness/CT to Popover
+        await dash.click("#sceneWorkBtn");
         await dash.waitFor('document.getElementById("sceneWorkBtn").classList.contains("active")');
-        assert.equal(
-          await dash.evaluate(`document.getElementById("lampBrightSlider").value`),
-          "80",
+        await dash.waitFor('!window.LumiClient.isBusy()');
+
+        await pop.evaluate(`window.__lbRefresh()`);
+        await pop.waitFor(
+          'document.getElementById("popBrightVal").textContent.trim() === "80%" && document.getElementById("popCtVal").textContent.trim() === "5000K"',
         );
 
-        await dash.click("#lampRestoreAutoBtn, #lampManualChip button, #lampManualChip");
-        // Click restore auto button in lamp card
-        await dash.evaluate(`(() => {
-          const btn = document.querySelector('#primaryLightCard button[data-i18n="restore_auto_btn"]');
-          if (btn) btn.click();
-        })()`);
-        await dash.waitFor('!window.LumiClient.isBusy()');
-        await pop.evaluate(`window.__lbRefresh()`);
-        await pop.waitFor('!document.getElementById("popSceneWork").classList.contains("active")');
+        // Click #popRestoreBtn in Popover -> clears manual override in both Popover & Dashboard
+        await pop.click("#popRestoreBtn");
+        await pop.waitFor('document.getElementById("popRestoreBtn").hidden');
+        await dash.evaluate(`window.__lbRefresh()`);
+        await dash.waitFor('!document.getElementById("sceneWorkBtn").classList.contains("active")');
 
         pop.assertZeroErrors("T3-16 pop");
         dash.assertZeroErrors("T3-16 dash");
@@ -293,7 +308,7 @@ describe(
       }
     });
 
-    it("T3-17: Popover #moreRulesBtn -> Dashboard #autoRulesDrawer deep-link flow", async () => {
+    it("T3-17: Popover #moreRulesBtn -> Dashboard #tab-devices (#autoRulesSection) deep-link flow", async () => {
       const pop = await openPopover(browser, server);
       try {
         await pop.click("#popMoreBtn");
@@ -309,9 +324,9 @@ describe(
 
       const dash = await openDashboard(browser, server);
       try {
-        await dash.waitFor('!document.getElementById("autoRulesDrawer").hidden');
+        await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
         assert.equal(
-          await dash.evaluate(`document.getElementById("tab-lighting").classList.contains("active")`),
+          await dash.evaluate(`!document.getElementById("autoRulesSection").hidden`),
           true,
         );
         dash.assertZeroErrors("T3-17 dash");
@@ -320,13 +335,17 @@ describe(
       }
     });
 
-    it("T3-18: Popover #popWirelessMoreBtn -> Dashboard #wirelessSection deep-link flow", async () => {
+    it("T3-18: Popover #popBlePauseBtn <-> Dashboard #bleStateSeg sync & #popGuardOpenBtn -> #tab-proximity deep-link", async () => {
       const pop = await openPopover(browser, server);
       try {
-        await pop.click("#popWirelessMoreBtn");
+        await pop.click("#popBlePauseBtn");
+        await pop.waitFor('document.getElementById("popBlePauseBtn").getAttribute("aria-pressed") === "true"');
+        await pop.waitFor('!window.LumiClient.isBusy()');
+        await pop.click("#popGuardOpenBtn");
         await sleep(100);
         const st = await server.apiGet("/api/state");
-        assert.equal(st.data.pending_dashboard_tab, "wireless");
+        assert.equal(st.data.ble.paused, true);
+        assert.equal(st.data.pending_dashboard_tab, "proximity");
         pop.assertZeroErrors("T3-18 pop");
       } finally {
         await pop.close();
@@ -334,45 +353,53 @@ describe(
 
       const dash = await openDashboard(browser, server);
       try {
-        await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+        await dash.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+        const snap = await dash.evaluate(`({
+          mod: document.getElementById("appWindow").getAttribute("data-module"),
+          pausedActive: document.querySelector('#bleStateSeg [data-ble-state="paused"]').classList.contains("active"),
+          pausedTagVisible: !document.getElementById("blePausedTag").hidden,
+        })`);
+        assert.equal(snap.mod, "guard");
+        assert.equal(snap.pausedActive, true);
+        assert.equal(snap.pausedTagVisible, true);
         dash.assertZeroErrors("T3-18 dash");
       } finally {
         await dash.close();
       }
     });
 
-    it("T3-19: Secondary <details> collapsibles retain open state across sidebar tab switches", async () => {
+    it("T3-19: Remaining <details> collapsibles (#rhythmStagesDetails, #lampModeDetails) retain open state across module/tab switches", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
-        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
-        await ensureDetailsOpenFor(page, "#bleStage1");
+        await ensureDetailsOpenFor(page, "#lampModeGrid");
+        await gotoTab(page, "rhythm");
+        await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
+        await ensureDetailsOpenFor(page, "#rhythmMorningCtRange");
 
-        await page.click('.nav-btn[data-tab="devices"]');
-        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
-        await ensureDetailsOpenFor(page, "#dispMinRange");
-        await ensureDetailsOpenFor(page, "#wirelessHudSwitch");
-
-        await page.click('.nav-btn[data-tab="lighting"]');
-        await page.waitFor('document.getElementById("tab-lighting").classList.contains("active")');
-
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximityAdv");
+        await page.waitFor('document.getElementById("tab-proximityAdv").classList.contains("active")');
         assert.equal(
-          await page.evaluate(`document.getElementById("bleAdvancedDetails").open`),
+          await page.evaluate(`document.getElementById("bleAdvancedDetails").tagName`),
+          "DIV",
+        );
+
+        await gotoTab(page, "rhythm");
+        assert.equal(
+          await page.evaluate(`document.getElementById("rhythmStagesDetails").open`),
           true,
         );
-        await page.click('.nav-btn[data-tab="devices"]');
-        const devOpen = await page.evaluate(
-          `document.querySelector("#dispMinRange").closest("details").open && document.querySelector("#wirelessHudSwitch").closest("details").open`,
+        await gotoTab(page, "lighting");
+        assert.equal(
+          await page.evaluate(`document.getElementById("lampModeDetails").open`),
+          true,
         );
-        assert.equal(devOpen, true);
         page.assertZeroErrors("T3-19");
       } finally {
         await page.close();
       }
     });
 
-    it("T3-20: Popover ?embed=1 (html.is-embed) renders translucent contrast scrims in light and dark", async () => {
+    it("T3-20: Popover ?embed=1 (html.is-embed) renders translucent surface with solid vivid gradient cards in light and dark", async () => {
       for (const theme of ["light", "dark"]) {
         await server.testSetState({ ui_theme: theme });
         const page = await openPopover(browser, server, { embed: true, colorScheme: theme });
@@ -380,22 +407,20 @@ describe(
           const info = await page.evaluate(`(() => {
             const isEmbed = document.documentElement.classList.contains("is-embed");
             const dataTheme = document.documentElement.getAttribute("data-theme");
+            const htmlBg = getComputedStyle(document.documentElement).backgroundColor;
             const bodyBg = getComputedStyle(document.body).backgroundColor;
-            const rootBg = getComputedStyle(document.getElementById("popRoot")).backgroundColor;
-            const cardBg = getComputedStyle(document.getElementById("popLampCard")).backgroundColor;
-            return { isEmbed, dataTheme, bodyBg, rootBg, cardBg };
+            const glowBg = getComputedStyle(document.getElementById("popLampCard")).backgroundImage;
+            const guardBg = getComputedStyle(document.getElementById("popGuardCard")).backgroundImage;
+            return { isEmbed, dataTheme, htmlBg, bodyBg, glowBg, guardBg };
           })()`);
           assert.equal(info.isEmbed, true);
           assert.equal(info.dataTheme, theme);
+          const htmlAlpha = parseAlpha(info.htmlBg);
           const bodyAlpha = parseAlpha(info.bodyBg);
-          assert.ok(bodyAlpha < 1, `Expected translucent embed body background in ${theme}, got ${info.bodyBg}`);
-          if (INCLUDE_M1 && theme === "light") {
-            const cardAlpha = parseAlpha(info.cardBg);
-            assert.ok(
-              cardAlpha >= 0.4,
-              `Expected light embed card tint alpha >= 0.40 under M1, got ${info.cardBg}`,
-            );
-          }
+          assert.ok(htmlAlpha > 0.7 && htmlAlpha < 1, `Expected translucent embed html background in ${theme}, got ${info.htmlBg}`);
+          assert.ok(bodyAlpha < 1, `Expected transparent embed body background in ${theme}, got ${info.bodyBg}`);
+          assert.ok(info.glowBg.includes("linear-gradient"), `Expected solid gradient on #popLampCard, got ${info.glowBg}`);
+          assert.ok(info.guardBg.includes("linear-gradient"), `Expected solid gradient on #popGuardCard, got ${info.guardBg}`);
           page.assertZeroErrors(`T3-20 ${theme}`);
         } finally {
           await page.close();
@@ -413,7 +438,7 @@ describe(
         await server.testSetState({ language: lang, ui_theme: "light" });
         const page = await openDashboard(browser, server, { viewport, colorScheme: "light" });
         try {
-          await page.click('.nav-btn[data-tab="rhythm"]');
+          await gotoTab(page, "rhythm");
           await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
           await page.waitFor('document.getElementById("focusDetailsSummary").textContent.trim() !== "—"');
           await page.waitFor('document.getElementById("breakDetailsSummary").textContent.trim() !== "—"');

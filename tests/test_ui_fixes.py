@@ -17,7 +17,6 @@ from lightbar_proximity.config import AppConfig, validate_config_values
 from lightbar_proximity.controller import MijiaLightController
 from lightbar_proximity.ui_server import DashboardHTTPServer
 from lightbar_proximity.wellness import LumiBreakEngine
-from lightbar_proximity.wireless import WirelessCoordinator
 
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -304,7 +303,7 @@ class DashboardHTTPServerTests(unittest.TestCase):
 
 
 class _DaemonHarnessMixin:
-    def _boot_daemon(self, cfg=None, wireless_mock=None):
+    def _boot_daemon(self, cfg=None, updater_mock=None):
         from lightbar_proximity import menubar as m
 
         self.stack = ExitStack()
@@ -333,23 +332,8 @@ class _DaemonHarnessMixin:
         als = MagicMock()
         als.read_lux.return_value = 80.0
 
-        wireless = wireless_mock or MagicMock()
-        if wireless_mock is None:
-            wireless.get_state.return_value = {
-                "available": True,
-                "devices": [],
-                "popover_devices": [],
-                "min_battery_percent": None,
-            }
-            wireless.perform_audio_action.side_effect = (
-                lambda dev_id, act, lang="zh": {
-                    "ok": False,
-                    "reason": "backend_unavailable",
-                    "error": "无线外设后端不可用" if lang == "zh" else "Wireless backend unavailable",
-                }
-            )
-
         delegate = MagicMock()
+        self.delegate_mock = delegate
 
         def init(state):
             self.state = state
@@ -357,7 +341,7 @@ class _DaemonHarnessMixin:
 
         delegate.alloc.return_value.initWithState_.side_effect = init
 
-        for name, value in {
+        patches = {
             "_acquire_single_instance_lock": lambda: 0,
             "load_config": lambda: self.cfg,
             "save_config": MagicMock(),
@@ -367,12 +351,17 @@ class _DaemonHarnessMixin:
             "MijiaLightController": lambda: self.ctrl,
             "ExternalDisplayController": lambda: display,
             "AmbientLightReader": lambda: als,
-            "WirelessCoordinator": lambda *a, **k: wireless,
             "LightBarDelegate": delegate,
             "NSApplication": MagicMock(),
-        }.items():
+        }
+        if updater_mock is not None:
+            patches["UpdateManager"] = lambda *a, **k: updater_mock
+        for name, value in patches.items():
             self.stack.enter_context(patch.object(m, name, value))
-        self.stack.enter_context(patch.object(m.AppHelper, "callAfter", lambda *a, **k: None))
+        self.call_after_calls: list[tuple] = []
+        self.stack.enter_context(
+            patch.object(m.AppHelper, "callAfter", lambda *a, **k: self.call_after_calls.append((a, k)))
+        )
 
         def loop():
             self.state["ui_server"].start()
@@ -425,7 +414,6 @@ class LocalizedApiErrorTests(_DaemonHarnessMixin, unittest.TestCase):
             ("/api/action", {"action": "apply_scene", "scene": "unknown_scene"}),
             ("/api/action", {"action": "select_primary_device", "did": ""}),
             ("/api/action", {"action": "control_light_group", "group_id": "missing"}),
-            ("/api/action", {"action": "wireless_audio_action", "device_id": "wdev_000000000001", "audio_action": "connect"}),
         ]
 
         for lang in ("en", "zh"):
@@ -472,50 +460,162 @@ class LocalizedApiErrorTests(_DaemonHarnessMixin, unittest.TestCase):
             self.assertIsNotNone(_CJK_RE.search(str(ctx_zh.exception)), msg=str(ctx_zh.exception))
 
 
-class WirelessAudioErrorTests(unittest.TestCase):
-    def test_perform_audio_action_always_returns_localized_error_on_failure(self):
-        with tempfile.TemporaryDirectory() as td:
-            coord_none = WirelessCoordinator(
-                AppConfig(),
-                backend=MagicMock(),
-                cache_path=Path(td) / "cache.json",
-            )
-            coord_none._backend = None
-            for lang in ("zh", "en"):
-                res_bad = coord_none.perform_audio_action("wdev_000000000001", "bogus", lang=lang)
-                self.assertFalse(res_bad["ok"])
-                self.assertEqual(res_bad["reason"], "invalid_action")
-                self.assertTrue(res_bad.get("error"))
-                if lang == "en":
-                    self.assertIsNone(_CJK_RE.search(res_bad["error"]))
-                else:
-                    self.assertIsNotNone(_CJK_RE.search(res_bad["error"]))
+class AutoUpdateDaemonApiTests(_DaemonHarnessMixin, unittest.TestCase):
+    def test_update_state_and_actions_lifecycle(self):
+        from lightbar_proximity.daemon_api import handle_ipc_request
 
-                res_unavail = coord_none.perform_audio_action("wdev_000000000001", "disconnect", lang=lang)
-                self.assertFalse(res_unavail["ok"])
-                self.assertEqual(res_unavail["reason"], "backend_unavailable")
-                self.assertTrue(res_unavail.get("error"))
-                if lang == "en":
-                    self.assertIsNone(_CJK_RE.search(res_unavail["error"]))
-                else:
-                    self.assertIsNotNone(_CJK_RE.search(res_unavail["error"]))
+        upd = MagicMock()
+        base_status = {
+            "state": "idle",
+            "current_version": "2.0.0",
+            "latest_version": None,
+            "release_notes": "",
+            "release_url": None,
+            "published_at": None,
+            "asset_name": None,
+            "progress": 0.0,
+            "downloaded_bytes": 0,
+            "total_bytes": 0,
+            "error": None,
+            "error_code": None,
+            "checked_at": None,
+            "can_install": False,
+        }
+        cur_status = dict(base_status)
+        upd.status.side_effect = lambda: dict(cur_status)
 
-            backend = MagicMock()
-            backend.audio_action.return_value = {"ok": False, "reason": "connect_failed"}
-            coord_fail = WirelessCoordinator(
-                AppConfig(),
-                backend=backend,
-                cache_path=Path(td) / "cache2.json",
-            )
-            res_en = coord_fail.perform_audio_action("wdev_000000000001", "connect", lang="en")
-            self.assertFalse(res_en["ok"])
-            self.assertTrue(res_en.get("error"))
-            self.assertIsNone(_CJK_RE.search(res_en["error"]))
+        def fake_check(force=False):
+            self.assertTrue(force)
+            cur_status.update(state="available", latest_version="2.1.0", release_notes="v2.1 notes")
+            return dict(cur_status)
 
-            res_zh = coord_fail.perform_audio_action("wdev_000000000001", "connect", lang="zh")
-            self.assertFalse(res_zh["ok"])
-            self.assertTrue(res_zh.get("error"))
-            self.assertIsNotNone(_CJK_RE.search(res_zh["error"]))
+        def fake_download_async():
+            cur_status.update(state="downloading", progress=0.25)
+            return dict(cur_status)
+
+        upd.check.side_effect = fake_check
+        upd.download_async.side_effect = fake_download_async
+
+        self._boot_daemon(updater_mock=upd)
+        rt = self.state["runtime"]
+
+        # 1. Initial /api/state & IPC status expose auto_update_enabled + update, without legacy keys
+        ui_state = self._get_state()
+        self.assertTrue(ui_state["auto_update_enabled"])
+        self.assertEqual(ui_state["update"]["state"], "idle")
+        self.assertNotIn("menubar_show_min_battery", ui_state)
+
+        ipc_status = handle_ipc_request(rt, {"cmd": "status"})
+        self.assertTrue(ipc_status["auto_update_enabled"])
+        self.assertEqual(ipc_status["update"]["state"], "idle")
+        self.assertFalse(handle_ipc_request(rt, {"cmd": "battery"})["ok"])
+
+        # 2. Toggle auto_update_enabled=False -> update_check checks without auto-downloading
+        st_cfg, res_cfg = self._post_json("/api/config", {"auto_update_enabled": False})
+        self.assertEqual(st_cfg, 200)
+        self.assertTrue(res_cfg["ok"])
+        self.assertFalse(self.state["config"].auto_update_enabled)
+
+        st_chk, res_chk = self._post_json("/api/action", {"action": "update_check"})
+        self.assertEqual(st_chk, 200)
+        self.assertTrue(res_chk["ok"])
+        self.assertEqual(res_chk["update"]["state"], "available")
+        upd.download_async.assert_not_called()
+
+        # 3. Manual update_download triggers download_async
+        st_dl, res_dl = self._post_json("/api/action", {"action": "update_download"})
+        self.assertEqual(st_dl, 200)
+        self.assertTrue(res_dl["ok"])
+        self.assertEqual(res_dl["update"]["state"], "downloading")
+        self.assertEqual(upd.download_async.call_count, 1)
+
+        # 4. auto_update_enabled=True -> update_check auto-triggers download_async when available
+        self._post_json("/api/config", {"auto_update_enabled": True})
+        st_chk2, res_chk2 = self._post_json("/api/action", {"action": "update_check"})
+        self.assertEqual(st_chk2, 200)
+        self.assertTrue(res_chk2["ok"])
+        self.assertEqual(res_chk2["update"]["state"], "downloading")
+        self.assertEqual(upd.download_async.call_count, 2)
+
+        # 5. update_install refusal propagates error & error_code without quitting
+        self.call_after_calls.clear()
+        upd.install.return_value = {
+            "ok": False,
+            "error_code": "no_bundle",
+            "error": "当前不是从 Lumi.app 运行，无法自动安装",
+        }
+        st_inst_fail, res_inst_fail = self._post_json("/api/action", {"action": "update_install"})
+        self.assertEqual(st_inst_fail, 200)
+        self.assertFalse(res_inst_fail["ok"])
+        self.assertEqual(res_inst_fail["error_code"], "no_bundle")
+        self.assertFalse(
+            any(args and args[0] == self.delegate_mock.onMenuQuit_ for args, _ in self.call_after_calls)
+        )
+
+        # 6. update_install success schedules deferred main-thread quit and returns status
+        def fake_install_ok():
+            cur_status.update(state="installing", can_install=False)
+            return {"ok": True}
+
+        upd.install.side_effect = fake_install_ok
+        st_inst_ok, res_inst_ok = self._post_json("/api/action", {"action": "update_install"})
+        self.assertEqual(st_inst_ok, 200)
+        self.assertTrue(res_inst_ok["ok"])
+        self.assertEqual(res_inst_ok["update"]["state"], "installing")
+        self.assertTrue(
+            any(args and args[0] == self.delegate_mock.onMenuQuit_ for args, _ in self.call_after_calls)
+        )
+
+        # 7. Uninitialized updater fallback behavior
+        self.state["updater"] = None
+        fallback = rt.get_update_status()
+        self.assertEqual(fallback["state"], "idle")
+        self.assertFalse(fallback["can_install"])
+        for act_name in ("update_check", "update_download", "update_install"):
+            _, res_uninit = self._post_json("/api/action", {"action": act_name})
+            self.assertFalse(res_uninit["ok"])
+            self.assertEqual(res_uninit["error"], "更新模块未初始化")
+
+    def test_delegate_starts_and_stops_background_updater(self):
+        import queue
+        import threading
+        from lightbar_proximity.menubar import LightBarDelegate
+
+        upd = MagicMock()
+        cfg = AppConfig(auto_update_enabled=True)
+        fake_state = {
+            "config": cfg,
+            "updater": upd,
+            "ble_manager": None,
+            "ui_server": None,
+            "ipc_server": MagicMock(),
+            "worker_thread": MagicMock(),
+            "queue": queue.Queue(),
+            "stop_event": threading.Event(),
+            "show_controls": False,
+            "als_reader": None,
+            "display_controller": None,
+            "lock_fd": None,
+        }
+        fake_self = types.SimpleNamespace(
+            _state=fake_state,
+            _setup_app_identity=lambda: None,
+            _ensure_accessory_no_dock=lambda: None,
+            _build_status_bar=lambda: None,
+            _register_system_observers=lambda: None,
+            _ensure_popover=lambda: True,
+            _enqueue_task=lambda t: None,
+            _show_controls=lambda: None,
+        )
+        LightBarDelegate.__dict__["applicationDidFinishLaunching_"](fake_self, None)
+        upd.start_background.assert_called_once()
+        enabled_fn = upd.start_background.call_args[0][0]
+        self.assertTrue(enabled_fn())
+        fake_state["config"] = AppConfig(auto_update_enabled=False)
+        self.assertFalse(enabled_fn())
+
+        LightBarDelegate.__dict__["_cleanup"](fake_self)
+        upd.stop.assert_called_once()
 
 
 class LoginItemActionTests(_DaemonHarnessMixin, unittest.TestCase):

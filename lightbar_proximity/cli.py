@@ -32,9 +32,9 @@ from .controller import LanUnreachableError, MijiaLightController
 from .display_brightness import ExternalDisplayController
 from .ipc import send_request
 from .local_miio import is_valid_token_hex
+from .privacy import sanitize_payload
 from .system_state import is_remote_session_active
 from .wellness import WellnessManager
-from .wireless import WirelessCoordinator, sanitize_wireless_payload
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +111,7 @@ def _cmd_ble_event(reason: str, raw_rssi: Optional[str], ipc_only: bool = False)
                 raw_lux = reader.read_lux()
             finally:
                 reader.close()
-            if raw_lux is not None and raw_lux >= cfg.bright_lux_threshold:
+            if raw_lux is not None and raw_lux >= cfg.als_gate_lux:
                 return 0
     try:
         if cfg.group_sync_enabled and cfg.group_devices:
@@ -168,7 +168,7 @@ def _cmd_pause(enabled: bool) -> int:
 def _cmd_status() -> int:
     resp = send_request({"cmd": "status"}, timeout=2.0)
     if resp is not None:
-        print(json.dumps(sanitize_wireless_payload(resp), indent=2, ensure_ascii=False))
+        print(json.dumps(sanitize_payload(resp), indent=2, ensure_ascii=False))
         return 0
 
     cfg = load_config()
@@ -210,6 +210,7 @@ def _cmd_status() -> int:
         "auto_enabled": cfg.auto_enabled,
         "off_on_lock_sleep": cfg.off_on_lock_sleep,
         "als_gate_enabled": cfg.als_gate_enabled,
+        "als_gate_lux": cfg.als_gate_lux,
         "bright_lux_threshold": cfg.bright_lux_threshold,
         "auto_brightness_enabled": cfg.auto_brightness_enabled,
         "min_brightness": cfg.min_brightness,
@@ -225,10 +226,10 @@ def _cmd_status() -> int:
         "clamshell_closed": clamshell_closed,
         "external_display_connected": bool(disp_status.get("connected", False)),
         "external_displays": disp_status.get("displays", []),
-        "wireless": WirelessCoordinator(cfg).refresh(force=False),
+        "auto_update_enabled": cfg.auto_update_enabled,
         **WellnessManager().get_snapshot(0.0, __import__("datetime").datetime.now(), cfg),
     }
-    print(json.dumps(sanitize_wireless_payload(out), indent=2, ensure_ascii=False))
+    print(json.dumps(sanitize_payload(out), indent=2, ensure_ascii=False))
     return 0
 
 
@@ -280,7 +281,7 @@ def _cmd_lux() -> int:
     would_on = (
         True
         if (not cfg.als_gate_enabled or est_lux is None)
-        else (est_lux < cfg.bright_lux_threshold)
+        else (est_lux < cfg.als_gate_lux)
     )
     out = {
         "ok": True,
@@ -288,6 +289,7 @@ def _cmd_lux() -> int:
         "ambient_lux": est_lux,
         "clamshell_closed": clamshell_closed,
         "bright_lux_threshold": cfg.bright_lux_threshold,
+        "als_gate_lux": cfg.als_gate_lux,
         "als_gate_enabled": cfg.als_gate_enabled,
         "auto_brightness_enabled": cfg.auto_brightness_enabled,
         "would_auto_turn_on": would_on,
@@ -465,6 +467,7 @@ def _cmd_config(args: argparse.Namespace) -> int:
         "language": cfg.language,
         "resolved_language": resolve_language(cfg.language),
         "als_gate_enabled": cfg.als_gate_enabled,
+        "als_gate_lux": cfg.als_gate_lux,
         "bright_lux_threshold": cfg.bright_lux_threshold,
         "auto_brightness_enabled": cfg.auto_brightness_enabled,
         "block_remote_unlock": cfg.block_remote_unlock,
@@ -707,24 +710,6 @@ def _cmd_rhythm(action: str) -> int:
     return 0
 
 
-def _cmd_battery(action: str) -> int:
-    resp = send_request({"cmd": "battery", "action": action}, timeout=6.0)
-    if resp is not None and isinstance(resp.get("wireless"), dict):
-        print(json.dumps(sanitize_wireless_payload(resp), indent=2, ensure_ascii=False))
-        return 0 if resp.get("ok") else 1
-
-    cfg = load_config()
-    coord = WirelessCoordinator(cfg)
-    snap = coord.refresh(force=(action == "refresh"))
-    out = sanitize_wireless_payload({
-        "ok": True,
-        "daemon_running": False,
-        "wireless": snap,
-    })
-    print(json.dumps(out, indent=2, ensure_ascii=False))
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="lumi",
@@ -800,15 +785,6 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("on", "off", "restore", "status"),
         help="昼夜节律操作",
     )
-
-    p_batt = sub.add_parser("battery", help="查看或刷新蓝牙/2.4G 无线外设与耳机电量 (status/refresh)")
-    p_batt.add_argument(
-        "action",
-        nargs="?",
-        default="status",
-        choices=("status", "refresh"),
-        help="电量查询操作",
-    )
     return parser
 
 
@@ -853,8 +829,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _cmd_break(args.action, args.minutes)
     if args.command == "rhythm":
         return _cmd_rhythm(args.action)
-    if args.command == "battery":
-        return _cmd_battery(args.action)
     return 1
 
 

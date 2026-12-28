@@ -1,3 +1,21 @@
+## [2.0.0] - 2026-12-28
+
+- **`光感 (Light)` / `随身 (Presence)` 双板块界面架构与动态过渡（Dual-Module UI & Split Home Screen）**：
+  - 全新左右分屏首页（`#moduleSplash`）：暖琥珀色 **光感（Light）** 板块统合桌面照明、昼夜节律与灯具屏幕管理（`lighting` / `rhythm` / `devices`），冷靛蓝色 **随身（Presence）** 板块统合蓝牙靠近解锁、离开锁屏与实时信号诊断（`proximity` / `proximityAdv`）。
+  - 点击分屏首页任一板块通过色彩铺展过渡（color flood）进入对应工作区，点击左上角 Lumi 徽标两侧滑入合拢（curtain transition）返回首页；点击首页胶囊或侧边栏版本号从点击位置铺开进入全局偏好设置页（`settings`，隐藏板块子导航，通过 `光感 / 随身` 分段按钮切换回对应板块）。
+- **菜单栏小面板双渐变卡片重排（Two-Card Gradient Menu-Bar Popover）**：
+  - 菜单栏快捷弹窗同步重构为暖琥珀色 **光感**（`#popLampCard`）与冷靛蓝色 **随身**（`#popGuardCard`）上下两张高辨识度渐变卡片：上方集成电源开关、无边框亮度/色温滑条及单行「自动开关 / 随环境光 / 昼夜节律 / 专注」快捷胶囊（标题一键直达对应模块）；下方实时显示当前绑定手机或手表的在身边状态、RSSI 信号强度与离席锁屏延时，并提供「靠近解锁 / 离开锁屏 / 暂停（恢复） / 锁屏」单行胶囊操作与底部自动更新提示栏（`#popUpdateBar`）。
+- **取消侧滑抽屉与设置层级精简（Streamlined Settings Without Slide-Over Drawer）**：
+  - 移除原「参数与规则细调」侧滑抽屉（`#autoRulesDrawer`），将自动照明规则（`#autoRulesSection`）与主灯/外接显示器环境调光曲线（`#curveSection`）直接并入 `光感 · 灯具与屏幕` 页平铺呈现；局域网探测与同步状态归入米家账号卡，微光提示独立成卡（`#cueGlowCard`），昼夜节律总开关收敛至主照明页。
+  - `随身` 板块重组为高频「设备与动作」页（三态分段开关、密码解锁/仅唤醒屏幕分段、锁屏/屏保分段，以及靠近时/离开时/灯光联动三张卡片）与独立的「信号与高级」页（四阶段实时诊断、距离阈值、防抖/超时与脚本钩子）。
+- **环境光照度门槛解耦（Separate `als_gate_lux` vs `bright_lux_threshold`）**：
+  - 将原本共用的单一照度阈值拆分为两个职责独立的配置项：新增 `als_gate_lux` 专用于「光线充足时不开灯」门控与在座变暗自动补开判断，`bright_lux_threshold` 仅用于定义环境调光曲线落至最低亮度的照度下限；旧版配置升级时自动平滑继承原阈值。
+- **内置 GitHub Releases 签名校验自动更新（Built-in Signed Auto-Updater）**：
+  - 新增纯标准库自动更新模块（`updater.py` / `UpdateManager`）与 `auto_update_enabled` 配置：支持后台检查 GitHub Releases 新版本、异步下载 DMG 镜像并实时汇报进度与更新说明、校验安装包字节大小与 SHA-256 摘要、静默挂载暂存新版本并严格核验 `CFBundleIdentifier`、版本号及代码签名与开发者团队 ID 一致性（保障升级后蓝牙与钥匙串授权无缝延续）。
+  - 更新就绪后在侧边栏徽标、小面板底栏与「偏好设置 · 关于与更新」卡片同步提示，支持一键「安装并重启」并在替换异常时自动回滚。
+- **移除无线外设电量中心（Removal of Wireless Peripheral Battery Hub）**：
+  - 移除与 macOS 原生电池小组件功能重叠的蓝牙音频 / 2.4G HID++ / Razer 外设电量中心、悬浮电量 HUD、`lumi battery` CLI 子命令及原生 `WirelessManager` / `wireless_hid_usb` 代码，精简 `liblumi_ble.dylib` 原生体积与系统框架依赖，并将通用负载隐私脱敏函数独立收敛至 `lightbar_proximity/privacy.py`（`sanitize_payload`）。
+
 # Lumi 1.7.0
 
 - **离开后定时巡检锁屏（Away Lock Guard）**：

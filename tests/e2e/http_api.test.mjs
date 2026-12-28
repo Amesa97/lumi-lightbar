@@ -32,7 +32,7 @@ function rawHttpRequest(baseUrl, { method = "GET", path = "/", headers = {}, bod
   });
 }
 
-describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..43, T2-36..43)", () => {
+describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..44, T2-36..45)", () => {
   let server;
 
   before(async () => {
@@ -85,10 +85,11 @@ describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..43, T2-
     }
   });
 
-  it("T1-41: GET /api/state with X-LightBar-Token returns full Lumi state schema", async () => {
+  it("T1-41: GET /api/state with X-LightBar-Token returns full Lumi v2.0 state schema", async () => {
     const { status, data } = await server.apiGet("/api/state");
     assert.equal(status, 200);
     assert.equal(data.ok, true);
+    assert.equal(data.version, "2.0.0");
     for (const key of [
       "app_name",
       "version",
@@ -96,16 +97,22 @@ describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..43, T2-
       "resolved_language",
       "ui_theme",
       "open_at_login",
+      "auto_update_enabled",
+      "als_gate_lux",
+      "bright_lux_threshold",
       "did",
       "light_groups",
       "focus",
       "break_reminder",
       "rhythm",
       "ble",
-      "wireless",
+      "update",
     ]) {
       assert.ok(key in data, `/api/state missing key: ${key}`);
     }
+    assert.equal(data.update.state, "idle");
+    assert.equal(data.update.current_version, "2.0.0");
+    assert.equal(data.update.can_install, false);
     assert.ok(Array.isArray(data.rhythm.curve) && data.rhythm.curve.length >= 13);
   });
 
@@ -166,6 +173,47 @@ describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..43, T2-
     const leg = await server.apiPost("/api/group_power", { power_on: true, group_id: "grp_default" });
     assert.equal(leg.data.ok, true);
     assert.equal(leg.data.group_id, "grp_default");
+  });
+
+  it("T1-44: POST /api/config auto_update_enabled and /api/action update_check/download/install follow UpdateManager contract", async () => {
+    // 1. Check with no newer release -> up_to_date
+    const upToDate = await server.apiPost("/api/action", { action: "update_check" });
+    assert.equal(upToDate.data.ok, true);
+    assert.equal(upToDate.data.update.state, "up_to_date");
+    assert.equal(upToDate.data.update.can_install, false);
+
+    // 2. Install before ready -> rejected
+    const earlyInstall = await server.apiPost("/api/action", { action: "update_install" });
+    assert.equal(earlyInstall.data.ok, false);
+    assert.equal(earlyInstall.data.error_code, "not_ready");
+
+    // 3. Disable auto_update_enabled, configure 2.1.0 -> check stops at 'available', download moves to 'ready', install moves to 'installing'
+    const cfg = await server.apiPost("/api/config", { auto_update_enabled: false });
+    assert.equal(cfg.data.ok, true);
+    assert.equal(cfg.data.state.auto_update_enabled, false);
+
+    await server.testSetState({
+      mock_latest_release: {
+        version: "2.1.0",
+        release_notes: "- Dual-module split UI\n- Signed background update",
+        can_install: true,
+      },
+    });
+    const avail = await server.apiPost("/api/action", { action: "update_check" });
+    assert.equal(avail.data.ok, true);
+    assert.equal(avail.data.update.state, "available");
+    assert.equal(avail.data.update.latest_version, "2.1.0");
+    assert.equal(avail.data.update.can_install, false);
+
+    const ready = await server.apiPost("/api/action", { action: "update_download" });
+    assert.equal(ready.data.ok, true);
+    assert.equal(ready.data.update.state, "ready");
+    assert.equal(ready.data.update.progress, 1.0);
+    assert.equal(ready.data.update.can_install, true);
+
+    const inst = await server.apiPost("/api/action", { action: "update_install" });
+    assert.equal(inst.data.ok, true);
+    assert.equal(inst.data.update.state, "installing");
   });
 
   it("T2-36: missing, wrong, or non-ASCII token returns 403 forbidden across HTML, assets, and API", async () => {

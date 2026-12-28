@@ -42,7 +42,6 @@
   var focusPickSeq = 0;
   var pendingFocusCommitMin = null;
   var focusStarting = false;
-  var lastDrawerTrigger = null;
   var groupDraft = null;
   var savingGroup = false;
   var lastComposerCatalogKey = "";
@@ -252,80 +251,28 @@
       var key = el.getAttribute("data-i18n-aria");
       if (key) el.setAttribute("aria-label", t(key));
     });
-    var closeBtn = $("closeAutoDrawerBtn");
-    if (closeBtn) closeBtn.setAttribute("aria-label", t("drawer_close_aria"));
-  }
-
-  /* ==================== Accessible Slide-Over Drawer ==================== */
-
-  function getDrawerFocusable() {
-    var panel = $("autoDrawerPanel");
-    if (!panel) return [];
-    return Array.prototype.slice.call(
-      panel.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')
-    ).filter(function (el) {
-      if (el.offsetParent === null) return false;
-      if (typeof el.closest === "function") {
-        var det = el.closest("details");
-        if (det && !det.open) {
-          var sum = el.closest("summary");
-          if (!sum || sum.parentElement !== det) return false;
-        }
-      }
-      return true;
+    document.querySelectorAll("[data-dur-sec]").forEach(function (el) {
+      el.textContent = formatDurationLabel(Number(el.getAttribute("data-dur-sec")));
     });
   }
 
-  function openAutoDrawer(triggerEl) {
-    var drawer = $("autoRulesDrawer");
-    if (!drawer) return;
-    lastDrawerTrigger = triggerEl || document.activeElement;
-    drawer.hidden = false;
-    var panel = $("autoDrawerPanel");
-    if (panel) {
-      try { panel.focus({ preventScroll: true }); } catch (_) {}
+  /* v2.0 时长统一写法：中文「30 秒 / 2 分钟」，英文「30s / 2 min」 */
+  function formatDurationLabel(sec) {
+    var n = Math.max(0, Math.round(Number(sec) || 0));
+    var en = lang === "en";
+    if (n >= 60 && n % 60 === 0) {
+      var m = n / 60;
+      return en ? m + " min" : m + " 分钟";
     }
-    if (state) renderLampCurve(state);
+    return en ? n + "s" : n + " 秒";
   }
 
-  function closeAutoDrawer() {
-    var drawer = $("autoRulesDrawer");
-    if (!drawer || drawer.hidden) return;
-    drawer.hidden = true;
-    if (lastDrawerTrigger && typeof lastDrawerTrigger.focus === "function") {
-      try { lastDrawerTrigger.focus(); } catch (_) {}
-    }
-    lastDrawerTrigger = null;
+  /* v2.0：原「参数与规则细调」抽屉已并入「灯具与屏幕」页 */
+  function openAutoDrawer() {
+    activateTab("devices", { scrollId: "autoRulesSection" });
   }
 
   document.addEventListener("keydown", function (ev) {
-    var drawer = $("autoRulesDrawer");
-    if (drawer && !drawer.hidden) {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        closeAutoDrawer();
-        return;
-      }
-      if (ev.key === "Tab") {
-        var focusable = getDrawerFocusable();
-        if (focusable.length > 0) {
-          var first = focusable[0];
-          var last = focusable[focusable.length - 1];
-          var activeEl = document.activeElement;
-          var panelEl = $("autoDrawerPanel");
-          var inDrawer = !!(panelEl && panelEl.contains(activeEl));
-          if (ev.shiftKey) {
-            if (!inDrawer || activeEl === panelEl || activeEl === first) {
-              ev.preventDefault();
-              last.focus();
-            }
-          } else if (!inDrawer || activeEl === last) {
-            ev.preventDefault();
-            first.focus();
-          }
-        }
-      }
-    }
     if (ev.key === "Escape" && (bleMenuOpenState.primary || bleMenuOpenState.backup)) {
       closeAllBleDropdowns();
     }
@@ -334,7 +281,9 @@
   /* ==================== Tab Navigation & Deep Linking ==================== */
 
   function syncBleScanForTab(nextTab) {
-    var shouldScan = nextTab === "proximity" && !document.hidden;
+    var splashEl = $("moduleSplash");
+    var splashOpen = !!(splashEl && !splashEl.hidden);
+    var shouldScan = nextTab === "proximity" && !document.hidden && !splashOpen;
     if (shouldScan && !bleScanning) {
       bleScanning = true;
       Client.post("/api/action", { action: "ble_scan_start" }).catch(function () {});
@@ -356,7 +305,6 @@
     opts = opts || {};
     var nextTab = rawTab || "lighting";
     var scrollId = opts.scrollId || null;
-    var openDrawerAfter = false;
     var openComposerAfter = false;
 
     if (nextTab === "desk" || nextTab === "home") {
@@ -365,26 +313,26 @@
       nextTab = "rhythm";
     } else if (nextTab === "sensing") {
       nextTab = "proximity";
+    } else if (nextTab === "proximity_adv" || nextTab === "ble_advanced") {
+      nextTab = "proximityAdv";
     } else if (nextTab === "guard" || nextTab === "auto_rules") {
-      nextTab = "lighting";
-      openDrawerAfter = true;
+      nextTab = "devices";
+      scrollId = "autoRulesSection";
     } else if (nextTab === "devices_composer") {
       nextTab = "devices";
       scrollId = "lightGroupsSection";
       openComposerAfter = true;
-    } else if (nextTab === "wireless") {
-      nextTab = "devices";
-      scrollId = "wirelessSection";
     } else if (nextTab === "display") {
       nextTab = "devices";
       scrollId = "displaySection";
     }
 
-    var validTabs = ["lighting", "rhythm", "proximity", "devices", "settings"];
+    var validTabs = ["lighting", "rhythm", "proximity", "proximityAdv", "devices", "settings"];
     if (validTabs.indexOf(nextTab) < 0) nextTab = "lighting";
     activeTab = nextTab;
+    applyModuleForTab(nextTab);
+    hideSplash();
 
-    if (!openDrawerAfter) closeAutoDrawer();
     closeAllBleDropdowns();
 
     document.querySelectorAll(".nav-btn[data-tab]").forEach(function (btn) {
@@ -399,16 +347,261 @@
     });
 
     syncBleScanForTab(nextTab);
-    if (openDrawerAfter) {
-      openAutoDrawer($("openAutoDrawerBtn"));
-    } else if (openComposerAfter) {
+    if (openComposerAfter) {
       openGroupComposer(null);
     } else if (scrollId) {
       scrollToSection(scrollId);
     }
     if (state) {
       if (nextTab === "rhythm") renderRhythmCurve(state);
-      if (nextTab === "devices") renderDisplayCurve(state);
+      if (nextTab === "devices") {
+        renderDisplayCurve(state);
+        renderLampCurve(state);
+      }
+    }
+  }
+
+  /* ==================== v1.8 双板块：光感 / 随身 ==================== */
+
+  var TAB_MODULE = {
+    lighting: "glow",
+    rhythm: "glow",
+    devices: "glow",
+    proximity: "guard",
+    proximityAdv: "guard",
+    settings: "settings",
+  };
+  var lastModuleTab = { glow: "lighting", guard: "proximity" };
+  var navModule = "glow";
+  var splashBusy = false;
+  var floodTimer = null;
+
+  function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  function applyModuleForTab(tab) {
+    var mod = TAB_MODULE[tab] || "glow";
+    var win = $("appWindow");
+    if (win) win.setAttribute("data-module", mod);
+    if (mod !== "settings") {
+      lastModuleTab[mod] = tab;
+      navModule = mod;
+    }
+    /* 设置页不显示任何板块的子菜单，只能通过「光感 / 随身」带过渡进入 */
+    document.querySelectorAll(".nav-btn[data-module]").forEach(function (btn) {
+      btn.hidden = mod === "settings" || btn.getAttribute("data-module") !== navModule;
+    });
+    document.querySelectorAll(".module-seg-btn").forEach(function (btn) {
+      var on = mod !== "settings" && btn.getAttribute("data-module") === mod;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function switchModule(mod, originEl) {
+    var win = $("appWindow");
+    var target = lastModuleTab[mod] || (mod === "guard" ? "proximity" : "lighting");
+    if (win && win.getAttribute("data-module") === mod) return;
+    floodTo(target, mod, originEl);
+  }
+
+  /* 从点击位置铺开目标颜色，再切到目标页；colorKey 对应 CSS 变量 --glow / --guard / --set */
+  function floodTo(target, colorKey, originEl, afterFn) {
+    var win = $("appWindow");
+    var flood = $("moduleFlood");
+    if (!flood || !win || prefersReducedMotion()) {
+      splashBusy = false;
+      activateTab(target);
+      if (afterFn) afterFn();
+      return;
+    }
+    var wr = win.getBoundingClientRect();
+    var r = originEl ? originEl.getBoundingClientRect() : wr;
+    flood.className = "module-flood";
+    if (typeof flood.style.setProperty === "function") {
+      flood.style.setProperty("--fx", Math.round(r.left + r.width / 2 - wr.left) + "px");
+      flood.style.setProperty("--fy", Math.round(r.top + r.height / 2 - wr.top) + "px");
+    }
+    flood.style.background = "linear-gradient(135deg, var(--" + colorKey + "-1), var(--" + colorKey + "-2))";
+    void flood.offsetWidth;
+    flood.classList.add("go");
+    clearTimeout(floodTimer);
+    floodTimer = setTimeout(function () {
+      splashBusy = false;
+      clearTimeout(splashReturnTimer);
+      activateTab(target);
+      if (afterFn) afterFn();
+      flood.classList.add("fade");
+      floodTimer = setTimeout(function () {
+        flood.className = "module-flood";
+      }, 320);
+    }, 560);
+  }
+
+  var splashReturnTimer = null;
+
+  function showSplash(animate) {
+    var sp = $("moduleSplash");
+    if (!sp || (splashBusy && !sp.hidden)) return;
+    closeAllBleDropdowns();
+    clearTimeout(splashReturnTimer);
+    if (state) renderSplash(state);
+    if (animate && sp.hidden && !prefersReducedMotion()) {
+      /* 左右两半从窗口两侧同时滑入，在中间合拢，再淡入文字 */
+      splashBusy = true;
+      sp.className = "module-splash returning pre";
+      sp.hidden = false;
+      void sp.offsetWidth;
+      sp.classList.remove("pre");
+      splashReturnTimer = setTimeout(function () {
+        sp.classList.remove("returning");
+        splashBusy = false;
+        syncBleScanForTab(activeTab);
+      }, 780);
+      syncBleScanForTab(activeTab);
+      return;
+    }
+    splashBusy = false;
+    sp.className = "module-splash";
+    sp.hidden = false;
+    syncBleScanForTab(activeTab);
+  }
+
+  function hideSplash() {
+    var sp = $("moduleSplash");
+    if (!sp || splashBusy || sp.hidden) return;
+    sp.hidden = true;
+    sp.className = "module-splash";
+  }
+
+  function enterFromSplash(target) {
+    var sp = $("moduleSplash");
+    if (!sp || sp.hidden || splashBusy) return;
+    var mod = TAB_MODULE[target] || "glow";
+    if (prefersReducedMotion() || target === "settings") {
+      activateTab(target);
+      return;
+    }
+    splashBusy = true;
+    sp.classList.add("chosen", "pick-" + mod);
+    setTimeout(function () {
+      activateTab(target);
+      sp.classList.add("leaving");
+      setTimeout(function () {
+        splashBusy = false;
+        sp.hidden = true;
+        sp.className = "module-splash";
+        syncBleScanForTab(activeTab);
+      }, 360);
+    }, 650);
+  }
+
+  function openVersionSettings(ev) {
+    if (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+    var win = $("appWindow");
+    var sp = $("moduleSplash");
+    var onSplash = !!(sp && !sp.hidden);
+    if (!onSplash && win && win.getAttribute("data-module") === "settings") {
+      scrollToSection("aboutCard");
+      return;
+    }
+    floodTo("settings", "set", ev && ev.currentTarget, function () {
+      scrollToSection("aboutCard");
+    });
+  }
+
+  function setSplashChip(id, text, on) {
+    var el = $(id);
+    if (!el) return;
+    var spans = el.querySelectorAll("span");
+    if (spans.length > 1) {
+      spans[spans.length - 1].textContent = text;
+    } else {
+      el.textContent = text;
+    }
+    el.classList.toggle("is-off", on === false);
+  }
+
+  function renderSplash(s) {
+    /* 光感：主灯状态 + 环境光 */
+    if (!hasPrimaryDevice(s)) {
+      setSplashChip("splashGlowMain", t("splash_no_lamp"), false);
+    } else {
+      var power = effectivePower(s);
+      var parts = [getPrimaryDisplayName(s)];
+      if (power === true) {
+        parts.push(t("splash_lamp_on"));
+        if (s.last_known_brightness != null && Number.isFinite(Number(s.last_known_brightness))) {
+          parts.push(Math.round(Number(s.last_known_brightness)) + "%");
+        }
+        if (s.last_known_color_temp != null && Number.isFinite(Number(s.last_known_color_temp))) {
+          parts.push(Math.round(Number(s.last_known_color_temp)) + "K");
+        }
+      } else {
+        parts.push(power === false ? t("splash_lamp_off") : t("splash_lamp_unknown"));
+      }
+      setSplashChip("splashGlowMain", parts.join(" · "), power === true);
+    }
+    var lux = getAmbientLux(s);
+    var luxText = lux != null ? t("splash_lux", { lux: Math.round(lux) }) : t("splash_lux_unknown");
+    if (s.auto_brightness_enabled) luxText += " · " + t("splash_auto_dim");
+    setSplashChip("splashGlowSub", luxText);
+
+    /* 随身：绑定设备是否在身边 + 信号与锁屏延迟 */
+    var ble = s.ble || {};
+    var devName = ble.active_device_name || ble.device_name || ble.backup_device_name || "";
+    var hasDev = !!(ble.device_uuid || ble.selected_id || ble.backup_device_uuid);
+    var pres = ble.stage_presence || {};
+    if (!hasDev) {
+      setSplashChip("splashGuardMain", t("splash_no_ble"), false);
+      setSplashChip("splashGuardSub", t("splash_ble_setup"));
+    } else if (!ble.enabled) {
+      setSplashChip("splashGuardMain", (devName || t("ble_device_current_suffix")) + " · " + t("splash_ble_off"), false);
+      setSplashChip("splashGuardSub", t("splash_ble_setup_on"));
+    } else {
+      var status = ble.paused ? t("splash_ble_paused") : (pres.nearby ? t("splash_ble_near") : t("splash_ble_away"));
+      setSplashChip("splashGuardMain", (devName || t("ble_device_current_suffix")) + " · " + status, !!pres.nearby && !ble.paused);
+      var sub = [];
+      if (ble.rssi != null) sub.push(t("splash_rssi", { rssi: ble.rssi }));
+      if (ble.auto_lock_enabled) sub.push(t("splash_lock_delay", { sec: Number(ble.lock_delay || 5) }));
+      setSplashChip("splashGuardSub", sub.length ? sub.join(" · ") : t("splash_ble_ready"));
+    }
+  }
+
+  function normalizeVerTag(raw) {
+    if (!raw) return "";
+    var cleaned = String(raw).trim().replace(/^[vV]/, "");
+    return cleaned ? "v" + cleaned : "";
+  }
+
+  function renderVersion(s) {
+    var u = (s && s.update) || {};
+    var v = normalizeVerTag((s && s.version) || u.current_version) || "v—";
+    ["brandVerBtn", "splashVerBtn", "aboutVersionTag"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.textContent = v;
+    });
+    var foot = $("footVerBtn");
+    if (foot) foot.textContent = "Lumi " + v;
+
+    var badge = $("footUpdateBadge");
+    if (badge) {
+      var uState = u.state || "idle";
+      var latestV = normalizeVerTag(u.latest_version) || "Lumi";
+      if (uState === "ready") {
+        badge.hidden = false;
+        badge.textContent = t("foot_update_ready", { ver: latestV });
+      } else if (uState === "available") {
+        badge.hidden = false;
+        badge.textContent = t("foot_update_available", { ver: latestV });
+      } else {
+        badge.hidden = true;
+        badge.textContent = "";
+      }
     }
   }
 
@@ -453,6 +646,10 @@
         state = data.state;
         render(state);
       } else {
+        if (data && data.update && state) {
+          state.update = data.update;
+          render(state);
+        }
         await fetchState();
       }
       if (toastKey) showToast(t(toastKey));
@@ -990,6 +1187,9 @@
     }
     applyTheme(s);
     applyStaticI18n();
+    renderVersion(s);
+    var splashEl = $("moduleSplash");
+    if (splashEl && !splashEl.hidden) renderSplash(s);
 
     if (s.pending_dashboard_tab) {
       var targetTab = s.pending_dashboard_tab;
@@ -1279,7 +1479,9 @@
       if (syncLampBtn) syncLampBtn.hidden = false;
     } else if (poweredOff) {
       var curLuxHome = getAmbientLux(s);
-      var alsTh = s.bright_lux_threshold != null ? Number(s.bright_lux_threshold) : 100;
+      var alsTh = s.als_gate_lux != null
+        ? Number(s.als_gate_lux)
+        : (s.bright_lux_threshold != null ? Number(s.bright_lux_threshold) : 100);
       if (s.auto_enabled && s.als_gate_enabled && curLuxHome != null && curLuxHome >= alsTh) {
         noteEl.textContent = t("lamp_off_als_gated", { lux: Math.round(alsTh) });
       } else {
@@ -1432,18 +1634,21 @@
     if ($("clamshellModeSwitch")) {
       $("clamshellModeSwitch").checked = !!s.clamshell_mode_enabled;
     }
-    /* 蓝牙灯光联动只在“感应”页设置一处，这里仅展示状态并提供跳转，避免两个开关控制同一项 */
+    /* 自动开关灯靠什么判断你在不在：随身设备（启用、未暂停、已绑定、开启灯光联动）或键鼠活动 */
     var bleLightTag = $("drawerBleLightState");
-    var bleLightOn = !!(ble.enabled && ble.light_sync_enabled);
-    bleLightTag.textContent = !ble.enabled
-      ? t("ble_light_state_ble_off")
-      : (ble.paused ? t("ble_paused_tag") : (bleLightOn ? t("state_on") : t("state_off")));
-    bleLightTag.className = "meta-tag" + (bleLightOn && !ble.paused ? " ok" : "");
+    var hasBleDev = !!(ble.device_uuid || ble.selected_id || ble.backup_device_uuid);
+    var bleDrivesLight = !!(ble.enabled && !ble.paused && ble.light_sync_enabled && hasBleDev);
+    var devLabel = ble.active_device_name || ble.device_name || ble.backup_device_name || t("ble_device_current_suffix");
+    bleLightTag.textContent = bleDrivesLight
+      ? t("presence_source_ble", { name: devLabel })
+      : t("presence_source_hid");
+    bleLightTag.className = "presence-source" + (bleDrivesLight ? " ok" : "");
     $("alsGateSwitch").checked = !!s.als_gate_enabled;
     $("lanOnlySwitch").checked = !!s.auto_lan_only;
     $("remoteGuardSwitch").checked = !!s.block_remote_unlock;
 
     var th = Math.round(Number(s.bright_lux_threshold || 100));
+    var gateLux = Math.round(Number(s.als_gate_lux != null ? s.als_gate_lux : th));
     if (!dragging.luxTh) {
       $("brightThresholdRange").value = String(th);
       $("brightThresholdVal").textContent = th + " lx";
@@ -1451,13 +1656,13 @@
     var curLux = getAmbientLux(s);
     var hasLux = curLux != null;
     $("alsGateDesc").textContent = hasLux
-      ? t("als_gate_desc", { cur: Math.round(curLux) + " lx", th: th })
-      : t("als_gate_desc_nolux", { th: th });
+      ? t("als_gate_desc", { cur: Math.round(curLux) + " lx", th: gateLux })
+      : t("als_gate_desc_nolux", { th: gateLux });
 
-    /* 照度阈值同时决定环境调光的“降到最低亮度”位置，即使未启用免开灯门控也需可调 */
-    $("alsThresholdControls").hidden = false;
+    /* v2.0：「不开灯门槛」与调光曲线的「降到最低亮度的环境光」分开 */
+    $("alsThresholdControls").hidden = !s.als_gate_enabled;
     document.querySelectorAll("#luxPresetChips [data-lux]").forEach(function (b) {
-      b.classList.toggle("active", Number(b.getAttribute("data-lux")) === th);
+      b.classList.toggle("active", Number(b.getAttribute("data-lux")) === gateLux);
     });
     var useCurBtn = $("useCurrentLuxBtn");
     if (useCurBtn) {
@@ -1481,10 +1686,7 @@
       ? t("recommended_now", { val: Math.round(Number(s.recommended_brightness)) })
       : "—";
 
-    var drawer = $("autoRulesDrawer");
-    if (drawer && !drawer.hidden) {
-      renderLampCurve(s);
-    }
+    if (activeTab === "devices") renderLampCurve(s);
   }
 
   function formatClock(sec) {
@@ -1644,11 +1846,17 @@
     });
     var brkDetSum = $("breakDetailsSummary");
     if (brkDetSum) {
-      brkDetSum.textContent = bReset + "m · " + (s.cue_daytime_glow_enabled ? t("state_on") : t("state_off"));
+      brkDetSum.textContent = formatDurationLabel(bReset * 60);
     }
 
     /* Rhythm */
-    $("rhythmEnabledSwitch").checked = !!rhythm.enabled;
+    var rTag = $("rhythmStateTag");
+    if (rTag) {
+      rTag.textContent = rhythm.enabled ? t("state_on") : t("state_off");
+      rTag.className = "meta-tag" + (rhythm.enabled ? " ok" : "");
+    }
+    var rGo = $("rhythmGoDeskBtn");
+    if (rGo) rGo.hidden = !!rhythm.enabled;
     var inGrace = !!(rhythm.manual_grace || rhythm.manual_grace_active);
     var rGrace = !!(rhythm.enabled && inGrace && Number(rhythm.grace_remaining_seconds || 0) > 0);
     $("rhythmRestoreBtn").hidden = !rGrace;
@@ -1765,10 +1973,12 @@
       }
     }
 
-    $("bleEnabledSwitch").checked = !!ble.enabled;
-    var pauseBtn = $("blePauseBtn");
-    pauseBtn.hidden = !ble.enabled;
-    pauseBtn.textContent = ble.paused ? t("pop_more_resume_ble") : t("pop_more_pause_ble");
+    var bleStateNow = !ble.enabled ? "off" : (ble.paused ? "paused" : "on");
+    document.querySelectorAll("#bleStateSeg [data-ble-state]").forEach(function (b) {
+      var on = b.getAttribute("data-ble-state") === bleStateNow;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", String(on));
+    });
     $("blePausedTag").hidden = !(ble.enabled && ble.paused);
     $("bleActionRows").classList.toggle("is-muted", !ble.enabled || !!ble.paused);
     $("bleWakeSwitch").checked = !!ble.wake_on_proximity;
@@ -1901,9 +2111,18 @@
       b.classList.toggle("active", Number(b.getAttribute("data-val")) === Number(ble.scan_min_rssi || -70));
     });
 
-    $("bleWakeNoUnlockSwitch").checked = !!ble.wake_without_unlocking;
+    var unlockMode = ble.wake_without_unlocking ? "wake" : "password";
+    document.querySelectorAll("#bleUnlockModeSeg [data-unlock-mode]").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-unlock-mode") === unlockMode);
+    });
+    $("bleUnlockModeRow").classList.toggle("is-dim", !ble.auto_unlock_enabled);
     $("bleSleepDispSwitch").checked = !!ble.sleep_display_on_lock;
-    $("bleScreensaverSwitch").checked = !!ble.use_screensaver;
+    var lockMethod = ble.use_screensaver ? "screensaver" : "lock";
+    document.querySelectorAll("#bleLockMethodSeg [data-lock-method]").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-lock-method") === lockMethod);
+    });
+    var liveTag = $("bleLiveRssiTag");
+    if (liveTag) liveTag.textContent = t("ble_live_rssi", { rssi: ble.rssi != null ? ble.rssi : "—" });
     $("blePauseMediaSwitch").checked = !!ble.pause_now_playing;
     $("blePassiveSwitch").checked = !!ble.passive_mode;
     $("bleNotifyLockSwitch").checked = !!ble.notify_on_lock;
@@ -2432,152 +2651,187 @@
       ? t("recommended_now", { val: Math.round(Number(s.recommended_display_brightness)) })
       : "—";
     if (activeTab === "devices") renderDisplayCurve(s);
-
-    /* 3. Wireless Audio & Peripheral Battery Hub */
-    var w = s.wireless || {};
-    var outChip = $("wirelessOutputChip");
-    if (w.default_output_name) {
-      outChip.hidden = false;
-      outChip.textContent = t("wireless_default_output_chip", { name: w.default_output_name });
-    } else {
-      outChip.hidden = true;
-    }
-
-    var wDevices = Array.isArray(w.devices) ? w.devices : [];
-    var activeDevs = wDevices.filter(function (d) { return d.state && d.state !== "disconnected"; });
-    var pairedDevs = wDevices.filter(function (d) { return !d.state || d.state === "disconnected"; });
-
-    $("wirelessEmptyState").hidden = wDevices.length > 0;
-    $("wirelessActiveGroup").hidden = wDevices.length === 0;
-    $("wirelessPairedGroup").hidden = pairedDevs.length === 0;
-
-    var wThresh = Number(s.wireless_low_battery_threshold || 20);
-    renderWirelessCards($("wirelessActiveList"), activeDevs, wThresh);
-    renderWirelessCards($("wirelessPairedList"), pairedDevs, wThresh);
-
-    $("wirelessHudSwitch").checked = !!s.wireless_hud_enabled;
-    $("wirelessLowBattSwitch").checked = !!s.wireless_low_battery_enabled;
-    document.querySelectorAll("#wirelessThreshChips [data-w-thresh]").forEach(function (b) {
-      b.classList.toggle("active", Number(b.getAttribute("data-w-thresh")) === wThresh);
-    });
-    var wPoll = Number(s.wireless_poll_minutes || 6);
-    document.querySelectorAll("#wirelessPollChips [data-w-poll]").forEach(function (b) {
-      b.classList.toggle("active", Number(b.getAttribute("data-w-poll")) === wPoll);
-    });
   }
 
-  function formatCacheAge(sec) {
-    var s = Math.max(0, Math.round(Number(sec) || 0));
-    if (s < 60) return t("wireless_age_now");
-    if (s < 3600) return t("wireless_age_min", { n: Math.floor(s / 60) });
-    if (s < 86400) return t("wireless_age_hour", { n: Math.floor(s / 3600) });
-    return t("wireless_age_day", { n: Math.floor(s / 86400) });
+  function formatBytesMb(bytes) {
+    var n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return "0.0 MB";
+    return (n / (1024 * 1024)).toFixed(1) + " MB";
   }
 
-  function renderWirelessCards(container, list, lowThresh) {
-    if (!container) return;
-    container.innerHTML = "";
-    if (!list.length) {
-      var em = document.createElement("p");
-      em.className = "card-sub";
-      em.textContent = t("wireless_empty_active");
-      container.appendChild(em);
-      return;
-    }
-    list.forEach(function (d) {
-      var card = document.createElement("div");
-      card.className = "w-card";
+  function calcUpdatePercent(u) {
+    if (!u) return 0;
+    var st = u.state || "idle";
+    if (st === "verifying" || st === "ready" || st === "installing") return 100;
+    var p = Number(u.progress);
+    if (Number.isFinite(p) && p > 1) return Math.min(100, Math.max(0, Math.round(p)));
+    if (Number.isFinite(p) && p > 0) return Math.min(100, Math.max(0, Math.round(p * 100)));
+    var tot = Number(u.total_bytes || 0);
+    var done = Number(u.downloaded_bytes || 0);
+    if (tot > 0 && done > 0) return Math.min(100, Math.max(0, Math.round((done / tot) * 100)));
+    return 0;
+  }
 
-      var head = document.createElement("div");
-      head.className = "w-card-head";
-      var left = document.createElement("div");
-      var nm = document.createElement("div");
-      nm.className = "w-name";
-      nm.textContent = d.name || t("wireless_unnamed_device");
-      var sub = document.createElement("div");
-      sub.className = "w-sub";
-      var trKey = "wireless_tag_" + (d.transport === "2.4g" || d.transport === "24g" ? "24g" : (d.transport || "bt"));
-      var stMap = {
-        connected: "wireless_state_connected",
-        nearby: "wireless_state_nearby",
-        asleep: "wireless_state_asleep",
-        asleep_cached: "wireless_state_asleep_cached",
-        unsupported_24g: "wireless_state_unsupported_24g",
-        disconnected: "wireless_state_disconnected",
+  function formatCheckedTime(rawTs) {
+    if (rawTs == null || rawTs === "") return "";
+    if (typeof rawTs === "string" && !/^\d+(?:\.\d+)?$/.test(rawTs.trim())) {
+      return rawTs.trim();
+    }
+    var num = Number(rawTs);
+    if (!Number.isFinite(num) || num <= 0) return "";
+    var ms = num > 1e12 ? num : num * 1000;
+    var d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return "";
+    var hh = String(d.getHours()).padStart(2, "0");
+    var mm = String(d.getMinutes()).padStart(2, "0");
+    var hm = hh + ":" + mm;
+    var now = new Date();
+    if (
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate()
+    ) {
+      return t("update_time_today", { hm: hm });
+    }
+    var mo = String(d.getMonth() + 1).padStart(2, "0");
+    var da = String(d.getDate()).padStart(2, "0");
+    return mo + "-" + da + " " + hm;
+  }
+
+  function formatUpdateError(u) {
+    var raw = u && u.error ? String(u.error).trim() : "";
+    if (lang === "en" && raw && /[\u4e00-\u9fff]/.test(raw)) {
+      var enByCode = {
+        network: "Cannot reach GitHub — check your network connection",
+        invalid_response: "Invalid response from update service",
+        no_asset: "No compatible installer found for this Mac",
+        download: "Failed to download update package",
+        size: "Downloaded file size mismatch",
+        checksum: "SHA-256 checksum verification failed",
+        mount: "Could not mount update disk image",
+        no_app: "App bundle not found in update image",
+        copy: "Failed to stage new app bundle",
+        signature: "Code signature verification failed — install blocked",
+        bundle_id: "Bundle identifier mismatch — install blocked",
+        version: "App version does not match release tag",
+        not_ready: "Update is not ready yet",
+        no_bundle: "Not running from Lumi.app — automatic install unavailable",
+        permission: "No write permission for the Applications folder",
+        launch: "Could not launch update installer",
+        busy: "Another update task is already in progress",
       };
-      var stText = d.is_default_output
-        ? t("wireless_state_active_output")
-        : (d.state === "asleep_cached"
-            ? t("wireless_state_asleep_cached", { age: formatCacheAge(d.age_seconds) })
-            : t(stMap[d.state] || "wireless_state_disconnected"));
-      sub.textContent = t(trKey) + " · " + stText;
-      left.appendChild(nm);
-      left.appendChild(sub);
-      head.appendChild(left);
+      return (u.error_code && enByCode[u.error_code]) || t("update_err_fallback");
+    }
+    return raw || t("update_err_fallback");
+  }
 
-      if (d.audio_routable && d.id) {
-        var actBtn = document.createElement("button");
-        actBtn.type = "button";
-        actBtn.className = "chip-btn";
-        var actKind = d.is_default_output ? "disconnect" : (d.audio_connected ? "set_output" : "connect");
-        actBtn.textContent = d.is_default_output
-          ? t("wireless_btn_disconnect")
-          : (d.audio_connected ? t("wireless_btn_set_output") : t("wireless_btn_connect"));
-        actBtn.addEventListener("click", function () {
-          Client.post("/api/action", {
-            action: "wireless_audio_action",
-            device_id: d.id,
-            audio_action: actKind,
-          }).then(function (r) {
-            if (r && r.state) { state = r.state; render(state); } else { fetchState(); }
-            if (!r || r.ok !== false) {
-              showToast(
-                t(
-                  actKind === "disconnect"
-                    ? "wireless_audio_disconnected_toast"
-                    : "wireless_audio_switched_toast",
-                  { name: d.name || "" }
-                )
-              );
-            }
-          }).catch(function () { if (state) render(state); });
-        });
-        head.appendChild(actBtn);
-      }
-      card.appendChild(head);
+  function renderAboutUpdateCard(s) {
+    var u = (s && s.update) || {};
+    var uState = u.state || "idle";
+    var curVer = normalizeVerTag((s && s.version) || u.current_version) || "v2.0.0";
+    var latestVer = normalizeVerTag(u.latest_version) || curVer;
+    var checkedText = formatCheckedTime(u.checked_at);
+    var pct = calcUpdatePercent(u);
+    var canInstall = !!u.can_install;
 
-      var podsRow = document.createElement("div");
-      podsRow.className = "w-pods-row";
-      var hasPods = d.left_battery != null || d.right_battery != null || d.case_battery != null;
-      if (hasPods) {
-        [
-          ["wireless_pod_l", d.left_battery, d.left_charging],
-          ["wireless_pod_r", d.right_battery, d.right_charging],
-          ["wireless_pod_case", d.case_battery, d.case_charging],
-        ].forEach(function (entry) {
-          if (entry[1] == null) return;
-          var pill = document.createElement("span");
-          var pct = Math.round(Number(entry[1]));
-          pill.className = "w-pod-pill" + (!entry[2] && pct <= lowThresh ? " low" : "");
-          pill.textContent = t(entry[0]) + " " + pct + "%" + (entry[2] ? " ⚡" : "");
-          podsRow.appendChild(pill);
+    var titleText = "";
+    var subText = "";
+    var btnKey = "update_btn_check";
+    var btnDisabled = false;
+    var btnAction = "update_check";
+
+    if (uState === "checking") {
+      titleText = t("update_title_checking");
+      subText = t("update_sub_checking");
+      btnKey = "update_btn_checking";
+      btnDisabled = true;
+      btnAction = "";
+    } else if (uState === "up_to_date") {
+      titleText = t("update_title_up_to_date");
+      subText = checkedText ? t("update_sub_checked", { time: checkedText }) : t("update_sub_latest");
+    } else if (uState === "available") {
+      titleText = t("update_title_available", { ver: latestVer });
+      subText = Number(u.total_bytes || 0) > 0
+        ? t("update_sub_available_size", { size: formatBytesMb(u.total_bytes) })
+        : t("update_sub_available");
+      btnKey = "update_btn_download";
+      btnAction = "update_download";
+    } else if (uState === "downloading") {
+      titleText = t("update_title_downloading", { ver: latestVer, pct: pct });
+      if (Number(u.total_bytes || 0) > 0) {
+        subText = t("update_sub_downloading_bytes", {
+          done: formatBytesMb(u.downloaded_bytes),
+          total: formatBytesMb(u.total_bytes),
         });
-      } else if (d.battery != null || d.cached_battery != null) {
-        var rawPct = d.battery != null ? d.battery : d.cached_battery;
-        var bSpan = document.createElement("span");
-        var bPct = Math.round(Number(rawPct));
-        bSpan.className = "w-batt-single" + (!d.charging && d.battery != null && !d.battery_cached && bPct <= lowThresh ? " low" : "");
-        bSpan.textContent = bPct + "%" + (d.charging ? " ⚡" : "");
-        podsRow.appendChild(bSpan);
-      } else if (d.state === "unsupported_24g") {
-        var uSpan = document.createElement("span");
-        uSpan.className = "w-sub";
-        uSpan.textContent = t("wireless_state_unsupported_24g");
-        podsRow.appendChild(uSpan);
+      } else if (Number(u.downloaded_bytes || 0) > 0) {
+        subText = formatBytesMb(u.downloaded_bytes);
+      } else {
+        subText = t("update_sub_downloading");
       }
-      card.appendChild(podsRow);
-      container.appendChild(card);
-    });
+      btnKey = "update_btn_downloading";
+      btnDisabled = true;
+      btnAction = "";
+    } else if (uState === "verifying") {
+      titleText = t("update_title_verifying", { ver: latestVer });
+      subText = t("update_sub_verifying");
+      btnKey = "update_btn_verifying";
+      btnDisabled = true;
+      btnAction = "";
+    } else if (uState === "ready") {
+      if (canInstall) {
+        titleText = t("update_title_ready", { ver: latestVer });
+        subText = t("update_sub_ready_install");
+        btnKey = "update_btn_install";
+        btnAction = "update_install";
+      } else {
+        titleText = t("update_title_ready_dev", { ver: latestVer });
+        subText = t("update_sub_ready_dev");
+        btnKey = "update_btn_check";
+        btnAction = "update_check";
+      }
+    } else if (uState === "installing") {
+      titleText = t("update_title_installing", { ver: latestVer });
+      subText = t("update_sub_installing");
+      btnKey = "update_btn_installing";
+      btnDisabled = true;
+      btnAction = "";
+    } else if (uState === "error") {
+      titleText = t("update_title_error");
+      subText = formatUpdateError(u);
+    } else {
+      titleText = checkedText ? t("update_title_up_to_date") : t("about_current_ver", { ver: curVer });
+      subText = checkedText ? t("update_sub_checked", { time: checkedText }) : t("update_sub_idle");
+    }
+
+    var titleEl = $("updateStatusTitle");
+    if (titleEl) titleEl.textContent = titleText;
+    var subEl = $("updateStatusSub");
+    if (subEl) subEl.textContent = subText;
+
+    var showProg = uState === "downloading" || uState === "verifying";
+    var progWrap = $("updateProgressWrap");
+    var progFill = $("updateProgressFill");
+    if (progWrap) progWrap.hidden = !showProg;
+    if (progFill) progFill.style.width = (showProg ? pct : 0) + "%";
+
+    var notes = String(u.release_notes || "").trim();
+    var notesEl = $("updateNotesBox");
+    if (notesEl) {
+      notesEl.hidden = !notes;
+      notesEl.textContent = notes;
+    }
+
+    var actBtn = $("updateActionBtn");
+    if (actBtn) {
+      actBtn.textContent = t(btnKey);
+      actBtn.disabled = btnDisabled;
+      actBtn.setAttribute("data-update-action", btnAction);
+    }
+
+    var autoSw = $("autoUpdateSwitch");
+    if (autoSw) {
+      autoSw.checked = s.auto_update_enabled == null ? true : !!s.auto_update_enabled;
+    }
   }
 
   function renderSettingsTab(s) {
@@ -2590,8 +2844,8 @@
       b.classList.toggle("active", b.getAttribute("data-theme") === curTheme);
     });
 
-    $("menubarMinBattSwitch").checked = !!s.menubar_show_min_battery;
     $("settingsFocusMenubarSwitch").checked = !!s.menubar_show_focus_timer;
+    renderAboutUpdateCard(s);
     var loginSw = $("openAtLoginSwitch");
     if (loginSw) {
       loginSw.checked = !!s.open_at_login;
@@ -2734,6 +2988,37 @@
       });
     });
 
+    /* 光感 / 随身：分段切换、首页分屏与版本入口 */
+    document.querySelectorAll(".module-seg-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        switchModule(btn.getAttribute("data-module"), btn);
+      });
+    });
+    document.querySelectorAll(".splash-half").forEach(function (half) {
+      half.addEventListener("click", function () {
+        var mod = half.getAttribute("data-module");
+        enterFromSplash(lastModuleTab[mod] || (mod === "guard" ? "proximity" : "lighting"));
+      });
+    });
+    ["brandVerBtn", "footVerBtn", "splashVerBtn", "footUpdateBadge"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.addEventListener("click", openVersionSettings);
+    });
+    var brandHome = $("brandHomeBtn");
+    if (brandHome) {
+      brandHome.addEventListener("click", function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest("#brandVerBtn")) return;
+        showSplash(true);
+      });
+      brandHome.addEventListener("keydown", function (ev) {
+        if (ev.target !== brandHome) return;
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          showSplash(true);
+        }
+      });
+    }
+
     /* Device Quick Section Scroll */
     document.querySelectorAll("[data-scroll-target]").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -2743,13 +3028,12 @@
 
     /* Drawer Open / Close */
     $("openAutoDrawerBtn").addEventListener("click", function () {
-      openAutoDrawer($("openAutoDrawerBtn"));
+      openAutoDrawer();
     });
-    $("closeAutoDrawerBtn").addEventListener("click", closeAutoDrawer);
-    $("autoDrawerBackdrop").addEventListener("click", closeAutoDrawer);
-    $("drawerGoBleBtn").addEventListener("click", function () {
-      closeAutoDrawer();
-      activateTab("proximity");
+    $("drawerGoBleBtn").addEventListener("click", function (ev) {
+      floodTo("proximity", "guard", ev.currentTarget, function () {
+        scrollToSection("bleLightCard");
+      });
     });
 
     /* Primary Light Controls */
@@ -2966,13 +3250,13 @@
 
     document.querySelectorAll("#luxPresetChips [data-lux]").forEach(function (b) {
       b.addEventListener("click", function () {
-        saveConfig({ bright_lux_threshold: Number(b.getAttribute("data-lux")) });
+        saveConfig({ als_gate_lux: Number(b.getAttribute("data-lux")) });
       });
     });
     $("useCurrentLuxBtn").addEventListener("click", function () {
       var cur = getAmbientLux(state);
       if (cur != null) {
-        saveConfig({ bright_lux_threshold: Math.max(20, Math.min(600, Math.round(cur))) });
+        saveConfig({ als_gate_lux: Math.max(20, Math.min(600, Math.round(cur))) });
       }
     });
     function commitLuxThreshold(v) {
@@ -2993,10 +3277,6 @@
       var maxV = Number($("lampMaxRange").value || 85);
       $("lampRangeSummary").textContent = t("ambient_curve_note", { min: minV, max: maxV, th: v });
       if (state) {
-        var curLux = getAmbientLux(state);
-        $("alsGateDesc").textContent = curLux != null
-          ? t("als_gate_desc", { cur: Math.round(curLux) + " lx", th: v })
-          : t("als_gate_desc_nolux", { th: v });
         renderLampCurve(Object.assign({}, state, {
           bright_lux_threshold: v,
           min_brightness: minV,
@@ -3251,8 +3531,8 @@
       saveConfig({ cue_daytime_glow_enabled: e.target.checked });
     });
 
-    $("rhythmEnabledSwitch").addEventListener("change", function (e) {
-      saveConfig({ rhythm_enabled: e.target.checked });
+    $("rhythmGoDeskBtn").addEventListener("click", function () {
+      activateTab("lighting", { scrollId: "autoLightingCard" });
     });
     $("rhythmRestoreBtn").addEventListener("click", function () {
       runAction({ action: "rhythm_restore" }, "rhythm_restored_toast");
@@ -3457,9 +3737,13 @@
     $("bleLockNowBtn").addEventListener("click", function () {
       runAction({ action: "ble_lock_now" });
     });
-    $("blePauseBtn").addEventListener("click", function () {
-      var curPaused = !!(state && state.ble && state.ble.paused);
-      saveConfig({ ble_paused: !curPaused });
+    document.querySelectorAll("#bleStateSeg [data-ble-state]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var want = b.getAttribute("data-ble-state");
+        if (want === "on") saveConfig({ ble_enabled: true, ble_paused: false });
+        else if (want === "paused") saveConfig({ ble_enabled: true, ble_paused: true });
+        else saveConfig({ ble_enabled: false, ble_paused: false });
+      });
     });
     var switchRoleBtn = $("bleSwitchSessionRoleBtn");
     if (switchRoleBtn) {
@@ -3468,9 +3752,6 @@
         runAction({ action: "ble_set_session_role", role: targetRole });
       });
     }
-    $("bleEnabledSwitch").addEventListener("change", function (e) {
-      saveConfig({ ble_enabled: e.target.checked });
-    });
     $("bleWakeSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_wake_on_proximity: e.target.checked });
     });
@@ -3588,14 +3869,18 @@
       });
     });
 
-    $("bleWakeNoUnlockSwitch").addEventListener("change", function (e) {
-      saveConfig({ ble_wake_without_unlocking: e.target.checked });
+    document.querySelectorAll("#bleUnlockModeSeg [data-unlock-mode]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        saveConfig({ ble_wake_without_unlocking: b.getAttribute("data-unlock-mode") === "wake" });
+      });
     });
     $("bleSleepDispSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_sleep_display_on_lock: e.target.checked });
     });
-    $("bleScreensaverSwitch").addEventListener("change", function (e) {
-      saveConfig({ ble_use_screensaver: e.target.checked });
+    document.querySelectorAll("#bleLockMethodSeg [data-lock-method]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        saveConfig({ ble_use_screensaver: b.getAttribute("data-lock-method") === "screensaver" });
+      });
     });
     $("blePauseMediaSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_pause_now_playing: e.target.checked });
@@ -3610,7 +3895,7 @@
       saveConfig({ ble_run_event_script: e.target.checked });
     });
 
-    /* Devices: Mijia, Display Curve & Wireless */
+    /* Devices: Mijia & Display Curve */
     $("qrStartBtn").addEventListener("click", function () {
       runAction({ action: "qr_login_start" });
     });
@@ -3740,29 +4025,6 @@
       commitDispPeak(v);
     });
 
-    $("wirelessRefreshBtn").addEventListener("click", function () {
-      runAction({ action: "wireless_refresh" }, "wireless_refreshed_toast");
-    });
-    $("wirelessHudSwitch").addEventListener("change", function (e) {
-      saveConfig({ wireless_hud_enabled: e.target.checked });
-    });
-    $("wirelessHudPreviewBtn").addEventListener("click", function () {
-      Client.post("/api/action", { action: "wireless_preview_hud" }).catch(function () {});
-    });
-    $("wirelessLowBattSwitch").addEventListener("change", function (e) {
-      saveConfig({ wireless_low_battery_enabled: e.target.checked });
-    });
-    document.querySelectorAll("#wirelessThreshChips [data-w-thresh]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        saveConfig({ wireless_low_battery_threshold: Number(b.getAttribute("data-w-thresh")) });
-      });
-    });
-    document.querySelectorAll("#wirelessPollChips [data-w-poll]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        saveConfig({ wireless_poll_minutes: Number(b.getAttribute("data-w-poll")) });
-      });
-    });
-
     /* Settings Page */
     document.querySelectorAll("#langSeg .seg-btn").forEach(function (b) {
       b.addEventListener("click", function () {
@@ -3774,9 +4036,19 @@
         saveConfig({ ui_theme: b.getAttribute("data-theme") });
       });
     });
-    $("menubarMinBattSwitch").addEventListener("change", function (e) {
-      saveConfig({ menubar_show_min_battery: e.target.checked });
-    });
+    if ($("updateActionBtn")) {
+      $("updateActionBtn").addEventListener("click", function () {
+        var btn = $("updateActionBtn");
+        var act = btn && btn.getAttribute("data-update-action");
+        if (!act || btn.disabled) return;
+        runAction({ action: act });
+      });
+    }
+    if ($("autoUpdateSwitch")) {
+      $("autoUpdateSwitch").addEventListener("change", function (e) {
+        saveConfig({ auto_update_enabled: e.target.checked });
+      });
+    }
     if ($("openAtLoginSwitch")) {
       $("openAtLoginSwitch").addEventListener("change", function (e) {
         runAction({ action: "toggle_login_item", enabled: !!e.target.checked }).then(function (res) {
@@ -3829,9 +4101,25 @@
 
   bindEvents();
   var initUrlTab = new URLSearchParams(window.location.search).get("tab");
-  if (initUrlTab) activateTab(initUrlTab);
+  if (initUrlTab) {
+    activateTab(initUrlTab);
+  } else {
+    applyModuleForTab(activeTab);
+    showSplash();
+  }
   fetchState();
   setInterval(function () {
     if (!document.hidden && !Client.isBusy() && !isAnyDragging()) fetchState();
   }, 2400);
+  setInterval(function () {
+    var uSt = state && state.update && state.update.state;
+    if (
+      (uSt === "checking" || uSt === "downloading" || uSt === "verifying") &&
+      !document.hidden &&
+      !Client.isBusy() &&
+      !isAnyDragging()
+    ) {
+      fetchState();
+    }
+  }, 1000);
 })();

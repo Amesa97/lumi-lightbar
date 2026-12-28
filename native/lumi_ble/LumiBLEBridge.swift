@@ -2799,39 +2799,4 @@ public func lumi_ble_shutdown() {
     runOnMainAsync {
         LumiBLEController.shared.shutdown()
     }
-    WirelessManager.shared.stop()
-}
-
-// MARK: - Wireless Peripheral & Audio C ABI Exports
-
-@_cdecl("lumi_wireless_register_callback")
-public func lumi_wireless_register_callback(_ cb: LumiWirelessChangeCallback?) {
-    WirelessManager.shared.setChangeCallback(cb)
-}
-
-@_cdecl("lumi_wireless_start")
-public func lumi_wireless_start() {
-    WirelessManager.shared.start()
-}
-
-@_cdecl("lumi_wireless_stop")
-public func lumi_wireless_stop() {
-    WirelessManager.shared.stop()
-}
-
-@_cdecl("lumi_wireless_copy_snapshot_json")
-public func lumi_wireless_copy_snapshot_json(_ forceRefresh: Int32) -> UnsafeMutablePointer<CChar>? {
-    let json = WirelessManager.shared.copySnapshotJSON(forceRefresh: forceRefresh != 0)
-    return strdup(json)
-}
-
-@_cdecl("lumi_wireless_audio_action_json")
-public func lumi_wireless_audio_action_json(
-    _ deviceIDPtr: UnsafePointer<CChar>?,
-    _ actionPtr: UnsafePointer<CChar>?
-) -> UnsafeMutablePointer<CChar>? {
-    let devID = deviceIDPtr != nil ? String(cString: deviceIDPtr!) : ""
-    let action = actionPtr != nil ? String(cString: actionPtr!) : ""
-    let json = WirelessManager.shared.performAudioActionJSON(deviceID: devID, action: action)
-    return strdup(json)
 }

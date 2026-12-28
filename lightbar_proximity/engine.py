@@ -19,6 +19,7 @@ class ProximityEngine:
         initial_screen_locked: bool = False,
         als_gate_enabled: bool = True,
         bright_lux_threshold: float = 100.0,
+        als_gate_lux: Optional[float] = None,
         block_remote_unlock: bool = True,
         remote_intruded_rssi_threshold: int = -70,
         resume_lock_ttl_seconds: float = 1800.0,
@@ -33,6 +34,7 @@ class ProximityEngine:
         self.screen_locked = initial_screen_locked
         self.als_gate_enabled = als_gate_enabled
         self.bright_lux_threshold = bright_lux_threshold
+        self.als_gate_lux = float(als_gate_lux) if als_gate_lux is not None else float(bright_lux_threshold)
         self.block_remote_unlock = block_remote_unlock
         self.remote_intruded_rssi_threshold = remote_intruded_rssi_threshold
         self.resume_lock_ttl_seconds = float(resume_lock_ttl_seconds)
@@ -284,7 +286,7 @@ class ProximityEngine:
             and self.last_known_power is not True
             and not resume_applies
         ):
-            if ambient_lux is not None and ambient_lux >= self.bright_lux_threshold:
+            if ambient_lux is not None and ambient_lux >= self.als_gate_lux:
                 if event == "screen_wake":
                     self.woke_while_locked = False
                 self.last_event_summary = self._format_summary(
@@ -365,7 +367,7 @@ class ProximityEngine:
 
         cur_lux = float(ambient_lux)
         eff_lux = cur_lux if smoothed_lux is None else float(smoothed_lux)
-        if not (cur_lux < self.bright_lux_threshold and eff_lux < self.bright_lux_threshold):
+        if not (cur_lux < self.als_gate_lux and eff_lux < self.als_gate_lux):
             self.reset_ambient_dark_streak()
             return None
 

@@ -11,6 +11,7 @@ import {
   assertNoHorizontalOverflow,
   assertNoTextClipping,
   assertPopoverIntegrity,
+  gotoTab,
 } from "./helpers.mjs";
 
 const chrome = checkChromeAvailability();
@@ -38,17 +39,17 @@ describe(
 
     // ==================== REQ-1: Popover Boundaries ====================
 
-    it("T2-01: Popover with no primary device & empty wireless hides sliders and keeps #popMoreMenu unclipped", async () => {
+    it("T2-01: Popover with unpaired preset hides lamp sliders, shows #popGuardCard unbound state, and keeps #popMoreMenu unclipped", async () => {
       await server.testReset("unpaired");
       const page = await openPopover(browser, server);
       try {
         const snap = await page.evaluate(`({
           slidersHidden: document.getElementById("popSlidersWrap").hidden,
-          wirelessHidden: document.getElementById("popWirelessCard").hidden,
+          guardVisible: Boolean(document.getElementById("popGuardCard")) && !document.getElementById("popGuardCard").hidden,
           bannerHidden: document.getElementById("popBanner").hidden,
         })`);
         assert.equal(snap.slidersHidden, true);
-        assert.equal(snap.wirelessHidden, true);
+        assert.equal(snap.guardVisible, true);
         assert.equal(snap.bannerHidden, false);
 
         await page.click("#popMoreBtn");
@@ -126,17 +127,23 @@ describe(
       }
     });
 
-    it("T2-05: Clicking outside #popMoreWrap closes #popMoreMenu; empty wireless hides #popWirelessCard", async () => {
-      await server.testSetState({ wireless_devices: [] });
+    it("T2-05: Clicking outside #popMoreWrap closes #popMoreMenu; unbound BLE renders clean #popGuardSub prompt", async () => {
+      await server.testSetState({
+        ble_device_uuid: null,
+        ble_device_name: null,
+        ble_backup_device_uuid: null,
+        ble_backup_device_name: null,
+      });
       const page = await openPopover(browser, server);
       try {
-        assert.equal(
-          await page.evaluate(`document.getElementById("popWirelessCard").hidden`),
-          true,
-        );
+        const guardSub = await page.evaluate(`document.getElementById("popGuardSub")?.textContent.trim() || ""`);
+        assert.ok(guardSub.length > 0);
+        assert.equal(guardSub.includes("undefined"), false);
+        assert.equal(guardSub.includes("null"), false);
+
         await page.click("#popMoreBtn");
         await page.waitFor('!document.getElementById("popMoreMenu").hidden');
-        await page.click("#popLampName");
+        await page.click("#popGuardSub");
         await page.waitFor('document.getElementById("popMoreMenu").hidden');
         page.assertZeroErrors("T2-05");
       } finally {
@@ -144,27 +151,30 @@ describe(
       }
     });
 
-    // ==================== REQ-2: Dashboard Nav & Drawer Boundaries ====================
+    // ==================== REQ-2: Dashboard Nav & Module Boundaries ====================
 
-    it("T2-06: Pressing Escape while #autoRulesDrawer is open closes drawer and restores focus", async () => {
+    it("T2-06: Pressing Escape in #groupNameInput closes #groupComposerBox cleanly on #tab-devices", async () => {
       const page = await openDashboard(browser, server);
       try {
         await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+        await page.click("#newLightGroupBtn");
+        await page.waitFor('!document.getElementById("groupComposerBox").hidden');
+        await page.evaluate(`document.getElementById("groupNameInput").focus()`);
         await page.pressKey("Escape");
-        await page.waitFor('document.getElementById("autoRulesDrawer").hidden');
-        assert.equal(await page.evaluate(`document.activeElement?.id`), "openAutoDrawerBtn");
+        await page.waitFor('document.getElementById("groupComposerBox").hidden');
         page.assertZeroErrors("T2-06");
       } finally {
         await page.close();
       }
     });
 
-    it("T2-07: Query deep-link tabs (?tab=unknown, guard, wireless, display, devices_composer) route safely", async () => {
+    it("T2-07: Query deep-link tabs (?tab=unknown, guard, auto_rules, proximity_adv, display, devices_composer) route safely", async () => {
       for (const [qTab, expectedPanel, checkExpr] of [
         ["unknown_xyz", "tab-lighting", "true"],
-        ["guard", "tab-lighting", '!document.getElementById("autoRulesDrawer").hidden'],
-        ["wireless", "tab-devices", "true"],
+        ["guard", "tab-devices", 'Boolean(document.getElementById("autoRulesSection"))'],
+        ["auto_rules", "tab-devices", 'Boolean(document.getElementById("autoRulesSection"))'],
+        ["proximity_adv", "tab-proximityAdv", "true"],
         ["display", "tab-devices", "true"],
         ["devices_composer", "tab-devices", '!document.getElementById("groupComposerBox").hidden'],
       ]) {
@@ -179,13 +189,13 @@ describe(
       }
     });
 
-    it("T2-08: pending_dashboard_tab switches tab when state arrives and sends clear_pending_tab", async () => {
+    it("T2-08: pending_dashboard_tab='auto_rules' switches to #tab-devices and sends clear_pending_tab", async () => {
       const page = await openDashboard(browser, server);
       try {
         await server.testClearLog();
         await server.testSetState({ pending_dashboard_tab: "auto_rules" });
         await page.evaluate(`window.__lbRefresh()`);
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
         await sleep(80);
         const st = await server.apiGet("/api/state");
@@ -198,13 +208,30 @@ describe(
       }
     });
 
-    it("T2-09: Switching sidebar tab while #autoRulesDrawer is open closes the drawer", async () => {
+    it("T2-09: Version buttons (#footVerBtn / #brandVerBtn) transition to #tab-settings and hide module sub-nav until segmented switch", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
-        await page.click('.nav-btn[data-tab="settings"]');
-        await page.waitFor('document.getElementById("autoRulesDrawer").hidden');
+        await page.click("#footVerBtn");
+        await page.waitFor('document.getElementById("tab-settings").classList.contains("active")', {
+          timeoutMs: 4000,
+        });
+        const onSettings = await page.evaluate(`({
+          mod: document.getElementById("appWindow").getAttribute("data-module"),
+          allSubHidden: [...document.querySelectorAll(".nav-btn[data-module]")].every(b => b.hidden),
+          noSegActive: [...document.querySelectorAll(".module-seg-btn")].every(b => !b.classList.contains("active")),
+        })`);
+        assert.equal(onSettings.mod, "settings");
+        assert.equal(onSettings.allSubHidden, true);
+        assert.equal(onSettings.noSegActive, true);
+
+        await page.click('.module-seg-btn[data-module="guard"]');
+        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")', {
+          timeoutMs: 4000,
+        });
+        assert.equal(
+          await page.evaluate(`!document.getElementById("navBtnProximity").hidden && document.getElementById("navBtnLighting").hidden`),
+          true,
+        );
         page.assertZeroErrors("T2-09");
       } finally {
         await page.close();
@@ -214,7 +241,7 @@ describe(
     it("T2-10: QR login start/cancel toggles #qrFlowBox and renders non-broken #qrImage", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
         await page.click("#qrStartBtn");
@@ -242,8 +269,8 @@ describe(
       async () => {
         const page = await openDashboard(browser, server);
         try {
-          await page.click("#openAutoDrawerBtn");
-          await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
+          await gotoTab(page, "devices");
+          await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
           await page.setRangeValue("#lampMinRange", 32, { commit: false });
           await sleep(30);
@@ -273,7 +300,7 @@ describe(
       async () => {
         const page = await openDashboard(browser, server);
         try {
-          await page.click('.nav-btn[data-tab="devices"]');
+          await gotoTab(page, "devices");
           await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
           await ensureDetailsOpenFor(page, "#dispMinRange");
 
@@ -337,7 +364,7 @@ describe(
       },
     );
 
-    it("T2-14: Extreme lux values (0, 1200, null) render cleanly without NaN in SVG curves", async () => {
+    it("T2-14: Extreme lux values (0, 1200, null) render cleanly without NaN in #lampCurveSvg or #displayCurveSvg", async () => {
       const page = await openDashboard(browser, server);
       try {
         for (const [lux, expectedLabel] of [
@@ -345,18 +372,18 @@ describe(
           [1200, "1200 lx"],
           [null, "—"],
         ]) {
+          await gotoTab(page, "lighting");
           await server.testSetState({ ambient_lux: lux, raw_lux: lux });
           await page.evaluate(`window.__lbRefresh()`);
           await page.waitFor(
             `document.getElementById("heroLuxValue").textContent.trim() === ${JSON.stringify(expectedLabel)}`,
           );
-          await page.click("#openAutoDrawerBtn");
-          await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
+          await gotoTab(page, "devices");
+          await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
           const hasNan = await page.evaluate(
-            `document.getElementById("lampCurveSvg").innerHTML.includes("NaN")`,
+            `document.getElementById("lampCurveSvg").innerHTML.includes("NaN") || document.getElementById("displayCurveSvg").innerHTML.includes("NaN")`,
           );
-          assert.equal(hasNan, false, `Found NaN in #lampCurveSvg for lux=${lux}`);
-          await page.click("#closeAutoDrawerBtn");
+          assert.equal(hasNan, false, `Found NaN in #curveSection SVGs for lux=${lux}`);
         }
         page.assertZeroErrors("T2-14");
       } finally {
@@ -392,7 +419,7 @@ describe(
       async () => {
         const page = await openDashboard(browser, server);
         try {
-          await page.click('.nav-btn[data-tab="rhythm"]');
+          await gotoTab(page, "rhythm");
           await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
 
           // Out-of-range low: "4" -> clamped to 5 in both DOM and backend
@@ -477,13 +504,13 @@ describe(
     );
 
     it(
-      "T2-17 (M1): Custom focus_default_minutes=50 echoes in #focusCustomMinInput and syncs #popFocusCustomChip",
+      "T2-17 (M1): Custom focus_default_minutes=50 echoes in #focusCustomMinInput and syncs #popFocusPillBtn",
       { skip: !INCLUDE_M1 },
       async () => {
         await server.testSetState({ focus_default_minutes: 50 });
         const dash = await openDashboard(browser, server);
         try {
-          await dash.click('.nav-btn[data-tab="rhythm"]');
+          await gotoTab(dash, "rhythm");
           await dash.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
           assert.equal(
             await dash.evaluate(`document.getElementById("focusCustomMinInput").value`),
@@ -497,9 +524,14 @@ describe(
         const pop = await openPopover(browser, server);
         try {
           assert.equal(
-            await pop.evaluate(`!document.getElementById("popFocusCustomChip").hidden && document.getElementById("popFocusCustomChip").textContent.trim() === "50m"`),
-            true,
+            await pop.evaluate(`document.getElementById("popFocusLabel").textContent.trim()`),
+            "专注 50m",
           );
+          await pop.click("#popFocusPillBtn");
+          await pop.waitFor('!document.getElementById("popFocusStopBtn").hidden');
+          const st = await server.apiGet("/api/state");
+          assert.equal(st.data.focus.state, "running");
+          assert.equal(st.data.focus.total_seconds, 3000);
           pop.assertZeroErrors("T2-17 pop");
         } finally {
           await pop.close();
@@ -513,7 +545,7 @@ describe(
       async () => {
         const page = await openDashboard(browser, server);
         try {
-          await page.click('.nav-btn[data-tab="rhythm"]');
+          await gotoTab(page, "rhythm");
           await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
           await ensureDetailsOpenFor(page, "#rhythmMorningTime");
 
@@ -594,8 +626,8 @@ describe(
 
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
-        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+        await gotoTab(page, "proximityAdv");
+        await page.waitFor('document.getElementById("tab-proximityAdv").classList.contains("active")');
         await ensureDetailsOpenFor(page, "#bleLockRssiRange");
 
         // Drag lock RSSI above unlock RSSI (-60) -> UI pushes unlock RSSI up to match
@@ -614,7 +646,7 @@ describe(
       await server.testSetState({ ble: { discovered_devices: [] } });
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
         await page.click("#bleDeviceDropdownBtn");
         await page.waitFor('!document.getElementById("bleDeviceDropdownMenu").hidden');
@@ -633,7 +665,7 @@ describe(
     it("T2-23: Escape closes #bleDeviceDropdownMenu (and arrow keys navigate under M1)", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
         await page.click("#bleDeviceDropdownBtn");
         await page.waitFor('!document.getElementById("bleDeviceDropdownMenu").hidden');
@@ -653,7 +685,7 @@ describe(
       await server.testSetState({ ble_paused: true });
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
         assert.equal(
           await page.evaluate(`document.getElementById("bleActionRows").classList.contains("is-muted")`),
@@ -672,8 +704,8 @@ describe(
     it("T2-25: BLE RSSI exact bounds (-95..-30) and delay/timeout chip boundaries persist cleanly", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
-        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+        await gotoTab(page, "proximityAdv");
+        await page.waitFor('document.getElementById("tab-proximityAdv").classList.contains("active")');
         await ensureDetailsOpenFor(page, "#bleUnlockRssiRange");
 
         await page.setRangeValue("#bleLockRssiRange", -95, { commit: true });
@@ -696,12 +728,12 @@ describe(
       }
     });
 
-    // ==================== REQ-6: Group & Wireless Boundaries ====================
+    // ==================== REQ-6: Group, Presence Popover & Auto-Update Boundaries ====================
 
     it("T2-26: Saving group with 0 devices selected shows group_all_members_none toast without corrupting state", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
         await page.click("#newLightGroupBtn");
@@ -729,7 +761,7 @@ describe(
       await server.testSetState({ group_partial_fail_next: true });
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
         await page.click(".light-group-card .light-group-controls button:nth-child(2)"); // All On
         await page.waitFor('document.getElementById("toast").classList.contains("show")');
@@ -741,65 +773,112 @@ describe(
       }
     });
 
-    it(
-      "T2-28 (M1): Wireless audio failure displays backend error message and NEVER 'HTTP 200'",
-      { skip: !INCLUDE_M1 },
-      async () => {
-        await server.testSetState({ wireless_fail_next: true });
-        const page = await openPopover(browser, server);
-        try {
-          await page.click("#popWirelessList .pop-w-row .pop-mini-btn");
-          await page.waitFor('document.getElementById("popToast").classList.contains("show")');
-          const msg = await page.evaluate(`document.getElementById("popToast").textContent.trim()`);
-          assert.ok(!msg.includes("HTTP 200"), `Unexpected HTTP 200 fallback toast: ${msg}`);
-          assert.match(msg, /蓝牙音频切换失败|Failed/);
-          page.assertZeroErrors("T2-28");
-        } finally {
-          await page.close();
-        }
-      },
-    );
-
-    it(
-      "T2-29 (M1): Wireless disconnect uses distinct disconnect toast rather than switched copy",
-      { skip: !INCLUDE_M1 },
-      async () => {
-        const page = await openPopover(browser, server);
-        try {
-          await page.click("#popWirelessList .pop-w-row .pop-mini-btn");
-          await page.waitFor('document.getElementById("popToast").classList.contains("show")');
-          const msg = await page.evaluate(`document.getElementById("popToast").textContent.trim()`);
-          assert.ok(!msg.includes("已执行音频切换"), `Expected distinct disconnect toast, got: ${msg}`);
-          page.assertZeroErrors("T2-29");
-        } finally {
-          await page.close();
-        }
-      },
-    );
-
-    it("T2-30: Wireless device with battery=null renders connected status pill rather than NaN%", async () => {
+    it("T2-28: Auto-update error & dev-mode (can_install=false) states prevent unsafe install and open settings from Popover", async () => {
       await server.testSetState({
-        wireless_devices: [
-          {
-            id: "wdev_nobatt",
-            name: "Studio Headphones",
-            category: "audio",
-            transport: "bt",
-            state: "connected",
-            is_airpods: false,
-            audio_routable: true,
-            audio_connected: true,
-            is_default_output: false,
-            battery: null,
-            show_in_popover: true,
-          },
-        ],
+        mock_latest_release: {
+          error: "无法连接 GitHub，请检查网络",
+          error_code: "network",
+        },
       });
+      const dash = await openDashboard(browser, server);
+      try {
+        await gotoTab(dash, "settings");
+        await dash.waitFor('document.getElementById("tab-settings").classList.contains("active")');
+        await dash.click("#updateActionBtn");
+        await dash.waitFor('!window.LumiClient.isBusy()');
+
+        const errText = await dash.evaluate(`document.getElementById("aboutCard").textContent`);
+        assert.ok(errText.includes("GitHub"), `Expected network error message in #aboutCard, got: ${errText}`);
+        assert.equal(await dash.evaluate(`document.getElementById("updateActionBtn").disabled`), false);
+
+        // Dev-mode: ready && !can_install -> refuses update_install API and keeps action safe
+        await server.testSetState({
+          update: {
+            state: "ready",
+            latest_version: "2.1.0",
+            can_install: false,
+            release_notes: "Dev mode check",
+          },
+        });
+        await dash.evaluate(`window.__lbRefresh()`);
+        await dash.waitFor('!document.getElementById("updateNotesBox").hidden');
+        const refuseRes = await server.apiPost("/api/action", { action: "update_install" });
+        assert.equal(refuseRes.data.ok, false);
+        assert.equal(refuseRes.data.error_code, "no_bundle");
+        dash.assertZeroErrors("T2-28 dash");
+      } finally {
+        await dash.close();
+      }
+
+      const pop = await openPopover(browser, server);
+      try {
+        await server.testClearLog();
+        await pop.waitFor('!document.getElementById("popUpdateBar").hidden');
+        await pop.click("#popUpdateBtn");
+        await sleep(80);
+        const log = await server.testGetLog();
+        assert.equal(log.some((e) => e.action === "update_install"), false);
+        assert.ok(log.some((e) => e.action === "open_dashboard" && e.body?.tab === "settings"));
+        pop.assertZeroErrors("T2-28 pop");
+      } finally {
+        await pop.close();
+      }
+    });
+
+    it("T2-29: Auto-update downloading state shows #updateProgressWrap, disables #updateActionBtn, and shows #popUpdateBar", async () => {
+      await server.testSetState({
+        update: {
+          state: "downloading",
+          latest_version: "2.1.0",
+          progress: 0.45,
+          downloaded_bytes: 7077888,
+          total_bytes: 15728640,
+          can_install: false,
+        },
+      });
+      const dash = await openDashboard(browser, server);
+      try {
+        await gotoTab(dash, "settings");
+        await dash.waitFor('document.getElementById("tab-settings").classList.contains("active")');
+        const dlSnap = await dash.evaluate(`({
+          progressVisible: !document.getElementById("updateProgressWrap").hidden,
+          btnDisabled: document.getElementById("updateActionBtn").disabled,
+        })`);
+        assert.equal(dlSnap.progressVisible, true);
+        assert.equal(dlSnap.btnDisabled, true);
+
+        await server.testSetState({
+          update: {
+            state: "ready",
+            latest_version: "2.1.0",
+            progress: 1.0,
+            can_install: true,
+          },
+        });
+        await dash.evaluate(`window.__lbRefresh()`);
+        await dash.waitFor('document.getElementById("updateProgressWrap").hidden');
+        assert.equal(await dash.evaluate(`document.getElementById("updateActionBtn").disabled`), false);
+        dash.assertZeroErrors("T2-29 dash");
+      } finally {
+        await dash.close();
+      }
+    });
+
+    it("T2-30: Popover #popGuardCard renders away, paused, and off states cleanly without NaN or undefined", async () => {
       const page = await openPopover(browser, server);
       try {
-        const text = await page.evaluate(`document.getElementById("popWirelessList").textContent`);
-        assert.ok(text.includes("已连接"));
-        assert.equal(text.includes("NaN"), false);
+        for (const patch of [
+          { ble: { rssi: null, stage_presence: { nearby: false, status: "away", leaving_countdown: null } } },
+          { ble_enabled: true, ble_paused: true },
+          { ble_enabled: false, ble_paused: false },
+        ]) {
+          await server.testSetState(patch);
+          await page.evaluate(`window.__lbRefresh()`);
+          await sleep(60);
+          const text = await page.evaluate(`document.getElementById("popGuardCard").textContent`);
+          assert.equal(text.includes("NaN"), false);
+          assert.equal(text.includes("undefined"), false);
+        }
         page.assertZeroErrors("T2-30");
       } finally {
         await page.close();
@@ -813,18 +892,15 @@ describe(
       { skip: !INCLUDE_M1 },
       async () => {
         await server.testReset("english");
-        await server.testSetState({ wireless_fail_next: true });
         const { data: badCfg } = await server.apiPost("/api/config", { focus_default_minutes: 999 });
         assert.equal(badCfg.ok, false);
         assert.equal(/[\u4e00-\u9fff]/.test(badCfg.error), false, `CJK leaked in en config error: ${badCfg.error}`);
 
-        const { data: badAudio } = await server.apiPost("/api/action", {
-          action: "wireless_audio_action",
-          device_id: "wdev_airpods_1",
-          audio_action: "connect",
+        const { data: badInstall } = await server.apiPost("/api/action", {
+          action: "update_install",
         });
-        assert.equal(badAudio.ok, false);
-        assert.equal(/[\u4e00-\u9fff]/.test(badAudio.error), false, `CJK leaked in en audio error: ${badAudio.error}`);
+        assert.equal(badInstall.ok, false);
+        assert.equal(/[\u4e00-\u9fff]/.test(badInstall.error), false, `CJK leaked in en update error: ${badInstall.error}`);
       },
     );
 
@@ -846,11 +922,11 @@ describe(
       }
     });
 
-    it("T2-33: LAN probe returns distinct localized toasts for online, rpc_unresponsive, and not_found", async () => {
+    it("T2-33: LAN probe (#probeLanBtn in #mijiaSection on #tab-devices) returns distinct localized toasts for online, rpc_unresponsive, and not_found", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="settings"]');
-        await page.waitFor('document.getElementById("tab-settings").classList.contains("active")');
+        await gotoTab(page, "devices");
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
         // 1. Online
         await page.click("#probeLanBtn");
@@ -901,7 +977,7 @@ describe(
           await dash.evaluate(`document.getElementById("openLogBtn").getAttribute("data-no-busy")`),
           "true",
         );
-        await dash.click('.nav-btn[data-tab="settings"]');
+        await gotoTab(dash, "settings");
         await dash.click("#openLogBtn");
         assert.equal(await dash.evaluate(`window.LumiClient.isBusy()`), false);
         dash.assertZeroErrors("T2-34 dash");
@@ -943,22 +1019,20 @@ describe(
     it("T2-46: Action buttons with Client.post() handle simulated HTTP 500 without uncaught pageErrors", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
-        await ensureDetailsOpenFor(page, "#wirelessHudPreviewBtn");
         await server.testSetState({ raise_next_request: true });
-        await page.click("#wirelessHudPreviewBtn");
+        await page.click("#scanDisplayBtn");
         await sleep(150);
 
-        await page.click('.nav-btn[data-tab="settings"]');
+        await gotoTab(page, "settings");
         await page.waitFor('document.getElementById("tab-settings").classList.contains("active")');
         await server.testSetState({ raise_next_request: true });
         await page.click("#openLogBtn");
         await sleep(100);
 
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
-        await ensureDetailsOpenFor(page, "#bleOpenAxBtn");
         await server.testSetState({ raise_next_request: true });
         await page.click("#bleOpenAxBtn");
         await sleep(100);
@@ -972,8 +1046,8 @@ describe(
     it("T2-47: Config slider & rhythm /api/config rejection reverts DOM controls and summaries to server state", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
+        await gotoTab(page, "devices");
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
         await server.testSetState({ raise_next_request: true });
         await page.setRangeValue("#brightThresholdRange", 240, { commit: true });
@@ -984,24 +1058,7 @@ describe(
         await page.setRangeValue("#lampMinRange", 42, { commit: true });
         await page.waitFor('!window.LumiClient.isBusy()');
         assert.equal(await page.evaluate(`document.getElementById("lampMinRange").value`), "25");
-        await page.click("#closeAutoDrawerBtn");
 
-        await page.click('.nav-btn[data-tab="rhythm"]');
-        await ensureDetailsOpenFor(page, "#rhythmMorningTime");
-        await server.testSetState({ raise_next_request: true });
-        await page.setInputValue("#rhythmMorningTime", "09:15", { triggerInput: false, triggerChange: true });
-        await page.waitFor('!window.LumiClient.isBusy()');
-        assert.equal(await page.evaluate(`document.getElementById("rhythmMorningTime").value`), "07:30");
-
-        await page.click('.nav-btn[data-tab="proximity"]');
-        await ensureDetailsOpenFor(page, "#bleUnlockRssiRange");
-        await server.testSetState({ raise_next_request: true });
-        await page.setRangeValue("#bleUnlockRssiRange", -45, { commit: true });
-        await page.waitFor('!window.LumiClient.isBusy()');
-        assert.equal(await page.evaluate(`document.getElementById("bleUnlockRssiRange").value`), "-60");
-
-        await page.click('.nav-btn[data-tab="devices"]');
-        await ensureDetailsOpenFor(page, "#dispMinRange");
         await server.testSetState({ raise_next_request: true });
         await page.setRangeValue("#dispMinRange", 40, { commit: true });
         await page.waitFor('!window.LumiClient.isBusy()');
@@ -1012,20 +1069,51 @@ describe(
         await page.waitFor('!window.LumiClient.isBusy()');
         assert.equal(await page.evaluate(`document.getElementById("dispMaxLuxRange").value`), "400");
 
+        await gotoTab(page, "rhythm");
+        await ensureDetailsOpenFor(page, "#rhythmMorningTime");
+        await server.testSetState({ raise_next_request: true });
+        await page.setInputValue("#rhythmMorningTime", "09:15", { triggerInput: false, triggerChange: true });
+        await page.waitFor('!window.LumiClient.isBusy()');
+        assert.equal(await page.evaluate(`document.getElementById("rhythmMorningTime").value`), "07:30");
+
+        await gotoTab(page, "proximityAdv");
+        await server.testSetState({ raise_next_request: true });
+        await page.setRangeValue("#bleUnlockRssiRange", -45, { commit: true });
+        await page.waitFor('!window.LumiClient.isBusy()');
+        assert.equal(await page.evaluate(`document.getElementById("bleUnlockRssiRange").value`), "-60");
+
         assert.deepEqual(page.pageErrors, []);
       } finally {
         await page.close();
       }
     });
 
-    it("T2-48: Popover partial group control failure preserves warning toast instead of overwriting", async () => {
-      await server.testSetState({ group_partial_fail_next: true });
+    it("T2-48: Popover eye-break frosted strip (#popBreakStrip) and dual-BLE role switch (#moreBleRoleSwitchBtn) operate cleanly", async () => {
+      await server.testSetState({
+        break_enabled: true,
+        break_reminder: { enabled: true, phase: "resting", rest_remaining_seconds: 25 },
+        ble_backup_device_uuid: "mock-ble-uuid-002",
+        ble_backup_device_name: "Apple Watch",
+      });
       const pop = await openPopover(browser, server);
       try {
-        await pop.click("#popGroupBar .pop-group-row button");
-        await pop.waitFor('document.getElementById("popToast").classList.contains("show")');
-        const msg = await pop.evaluate(`document.getElementById("popToast").textContent.trim()`);
-        assert.match(msg, /1\/2/);
+        // 1. Eye-break frosted strip inside amber card
+        await pop.waitFor('!document.getElementById("popBreakStrip").hidden');
+        const brkText = await pop.evaluate(`document.getElementById("popBreakText").textContent.trim()`);
+        assert.ok(brkText.includes("25"), `Expected 25s in #popBreakText, got: ${brkText}`);
+        await pop.click("#popBreakSnoozeBtn");
+        await pop.waitFor('document.getElementById("popBreakStrip").hidden');
+
+        // 2. Dual-BLE session role switch in #popMoreMenu updates #popGuardSub to Apple Watch
+        await pop.click("#popMoreBtn");
+        await pop.waitFor('!document.getElementById("popMoreMenu").hidden');
+        assert.equal(
+          await pop.evaluate(`!document.getElementById("moreBleRoleSwitchBtn").hidden`),
+          true,
+        );
+        await pop.click("#moreBleRoleSwitchBtn");
+        await pop.waitFor('!window.LumiClient.isBusy()');
+        await pop.waitFor('document.getElementById("popGuardSub").textContent.includes("Apple Watch")');
         pop.assertZeroErrors("T2-48");
       } finally {
         await pop.close();
@@ -1035,7 +1123,7 @@ describe(
     it("T2-49: Open #bleDeviceDropdownMenu retains keyboard focus across background __lbRefresh() poll", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
         await page.evaluate(`document.getElementById("bleDeviceDropdownBtn").focus()`);
         await page.pressKey("ArrowDown");
@@ -1056,7 +1144,7 @@ describe(
     it("T2-50: Rapid double-Enter in #groupNameInput creates only one light group", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
         await page.click("#newLightGroupBtn");
         await page.waitFor('!document.getElementById("groupComposerBox").hidden');
@@ -1077,17 +1165,12 @@ describe(
       }
     });
 
-    it("T2-51: Immediate Shift+Tab from #autoDrawerPanel wraps cleanly inside #autoRulesDrawer", async () => {
+    it("T2-51: Keyboard Enter on #brandHomeBtn opens #moduleSplash split home screen", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
-        assert.equal(await page.evaluate(`document.activeElement?.id`), "autoDrawerPanel");
-        await page.pressKey("Tab", { shift: true });
-        const inside = await page.evaluate(
-          `document.getElementById("autoDrawerPanel").contains(document.activeElement) && document.activeElement.id !== "autoDrawerPanel"`,
-        );
-        assert.equal(inside, true);
+        await page.evaluate(`document.getElementById("brandHomeBtn").focus()`);
+        await page.pressKey("Enter");
+        await page.waitFor('!document.getElementById("moduleSplash").hidden');
         page.assertZeroErrors("T2-51");
       } finally {
         await page.close();
@@ -1097,7 +1180,7 @@ describe(
     it("T2-52: Typing in #focusCustomMinInput then directly clicking #focusStartBtn starts timer with typed minutes", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="rhythm"]');
+        await gotoTab(page, "rhythm");
         await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
         await page.click("#focusCustomMinInput");
         await page.send("Input.insertText", { text: "50" });
@@ -1133,34 +1216,28 @@ describe(
       }
     });
 
-    it("T2-54: Popover renders asleep_cached wireless battery and stays unclipped at 304px & 328px in English", async () => {
+    it("T2-54: Two-block Popover + ready #popUpdateBar + paused_away Focus + #popRestoreBtn stays unclipped at 304px & 328px in English", async () => {
       await server.testSetState({
         language: "en",
+        manual_brightness_override: true,
         focus: { state: "paused_away", remaining_seconds: 900, total_seconds: 1500 },
-        wireless_devices: [
-          {
-            id: "w_cached",
-            name: "MX Keys",
-            category: "keyboard",
-            transport: "2.4g",
-            state: "asleep_cached",
-            battery: null,
-            cached_battery: 42,
-            battery_cached: true,
-            age_seconds: 180,
-            show_in_popover: true,
-          },
-        ],
+        update: {
+          state: "ready",
+          latest_version: "2.1.0",
+          can_install: true,
+        },
       });
       for (const width of [328, 304]) {
         const pop = await openPopover(browser, server, {
           viewport: { width, height: 504, deviceScaleFactor: 2 },
         });
         try {
-          const wText = await pop.evaluate(`document.getElementById("popWirelessList").textContent`);
-          assert.ok(wText.includes("42%"), `Expected cached battery 42%, got: ${wText}`);
-          assert.ok(wText.includes("Asleep"), `Expected Asleep label, got: ${wText}`);
-          assert.equal(wText.includes("Connected"), false);
+          const vis = await pop.evaluate(`({
+            guardVisible: !document.getElementById("popGuardCard").hidden,
+            updateVisible: !document.getElementById("popUpdateBar").hidden,
+          })`);
+          assert.equal(vis.guardVisible, true);
+          assert.equal(vis.updateVisible, true);
           await assertNoHorizontalOverflow(pop, `T2-54 pop ${width}px`);
           await assertNoTextClipping(pop, `T2-54 pop ${width}px`);
           pop.assertZeroErrors(`T2-54 pop ${width}px`);

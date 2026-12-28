@@ -34,6 +34,7 @@ from lightbar_proximity.config import (  # noqa: E402
     validate_config_values,
 )
 from lightbar_proximity.ui_server import DashboardHTTPServer  # noqa: E402
+from lightbar_proximity.updater import is_newer  # noqa: E402
 from lightbar_proximity.wellness import LumiRhythmEngine  # noqa: E402
 
 _SCENE_PRESETS: dict[str, tuple[int, int]] = {
@@ -322,59 +323,28 @@ class MockLumiBackend:
                 },
             }
 
-            self.wireless_devices: list[dict[str, Any]] = [
-                {
-                    "id": "wdev_airpods_1",
-                    "name": "AirPods Pro",
-                    "category": "audio",
-                    "transport": "bt",
-                    "state": "connected",
-                    "is_airpods": True,
-                    "audio_routable": True,
-                    "audio_connected": True,
-                    "is_default_output": True,
-                    "audio_state": "active_output",
-                    "battery": None,
-                    "charging": False,
-                    "battery_cached": False,
-                    "cached_battery": None,
-                    "left_battery": 88,
-                    "right_battery": 85,
-                    "case_battery": 64,
-                    "left_charging": False,
-                    "right_charging": False,
-                    "case_charging": True,
-                    "case_cached": False,
-                    "show_in_popover": True,
-                },
-                {
-                    "id": "wdev_mouse_1",
-                    "name": "MX Master 3S",
-                    "category": "accessory",
-                    "transport": "2.4g",
-                    "state": "connected",
-                    "is_airpods": False,
-                    "audio_routable": False,
-                    "audio_connected": False,
-                    "is_default_output": False,
-                    "audio_state": "none",
-                    "battery": 15,
-                    "charging": False,
-                    "battery_cached": False,
-                    "cached_battery": None,
-                    "left_battery": None,
-                    "right_battery": None,
-                    "case_battery": None,
-                    "left_charging": False,
-                    "right_charging": False,
-                    "case_charging": False,
-                    "case_cached": False,
-                    "show_in_popover": True,
-                },
-            ]
+            self.auto_update_enabled = True
+            if hasattr(self.cfg, "auto_update_enabled"):
+                self.cfg.auto_update_enabled = True
+            self.mock_latest_release: dict[str, Any] | None = None
+            self.update_state: dict[str, Any] = {
+                "state": "idle",
+                "current_version": "2.0.0",
+                "latest_version": None,
+                "release_notes": "",
+                "release_url": None,
+                "published_at": None,
+                "asset_name": None,
+                "progress": 0.0,
+                "downloaded_bytes": 0,
+                "total_bytes": 0,
+                "error": None,
+                "error_code": None,
+                "checked_at": None,
+                "can_install": False,
+            }
 
             # Fault/behavior injection flags for tests
-            self.wireless_fail_next = False
             self.group_partial_fail_next = False
             self.lan_scan_result_override: dict[str, Any] | None = None
             self.raise_next_request = False
@@ -396,7 +366,6 @@ class MockLumiBackend:
                 self.last_known_power = None
                 self.last_known_brightness = None
                 self.last_known_color_temp = None
-                self.wireless_devices = []
             elif p == "offline":
                 self.device_online = False
                 self.lan_rpc_unresponsive = False
@@ -475,31 +444,11 @@ class MockLumiBackend:
             )
         return out
 
-    def _build_wireless_snapshot(self) -> dict[str, Any]:
-        devices = copy.deepcopy(self.wireless_devices)
-        pop_devices = [d for d in devices if d.get("show_in_popover", True)]
-        batts: list[tuple[int, str]] = []
-        default_out = None
-        for d in devices:
-            if d.get("is_default_output"):
-                default_out = d.get("name")
-            if d.get("state") in ("connected", "nearby"):
-                if d.get("battery") is not None:
-                    batts.append((int(d["battery"]), str(d.get("name") or "")))
-                for pod_k in ("left_battery", "right_battery"):
-                    if d.get(pod_k) is not None:
-                        batts.append((int(d[pod_k]), str(d.get("name") or "")))
-        min_pct = min(batts, key=lambda x: x[0])[0] if batts else None
-        min_dev = min(batts, key=lambda x: x[0])[1] if batts else None
-        return {
-            "available": True,
-            "devices": devices,
-            "popover_devices": pop_devices,
-            "min_battery_percent": min_pct,
-            "min_battery_device": min_dev,
-            "default_output_name": default_out,
-            "updated_at": round(time.time(), 2),
-        }
+    def _build_update_snapshot(self) -> dict[str, Any]:
+        snap = copy.deepcopy(self.update_state)
+        snap.setdefault("current_version", "2.0.0")
+        snap["can_install"] = bool(snap.get("state") == "ready" and snap.get("can_install"))
+        return snap
 
     def get_state(self) -> dict[str, Any]:
         with self._lock:
@@ -518,6 +467,24 @@ class MockLumiBackend:
                 else ""
             )
 
+            sess_role = (
+                self.ble.get("session_device_role")
+                if (
+                    self.cfg.ble_enabled
+                    and self.cfg.ble_device_uuid
+                    and self.cfg.ble_backup_device_uuid
+                    and self.ble.get("session_device_role") in ("primary", "backup", "pending")
+                )
+                else (
+                    "primary"
+                    if (self.cfg.ble_enabled and self.cfg.ble_device_uuid)
+                    else ("backup" if (self.cfg.ble_enabled and self.cfg.ble_backup_device_uuid) else "none")
+                )
+            )
+            use_backup_active = bool(
+                self.cfg.ble_backup_device_uuid
+                and (not self.cfg.ble_device_uuid or sess_role == "backup")
+            )
             ble_state = copy.deepcopy(self.ble)
             ble_state.update(
                 {
@@ -528,19 +495,11 @@ class MockLumiBackend:
                     "backup_device_uuid": self.cfg.ble_backup_device_uuid,
                     "backup_device_name": self.cfg.ble_backup_device_name,
                     "active_device_role": (
-                        "primary"
-                        if (self.cfg.ble_enabled and self.cfg.ble_device_uuid)
-                        else ("backup" if (self.cfg.ble_enabled and self.cfg.ble_backup_device_uuid) else "none")
+                        "none"
+                        if not self.cfg.ble_enabled
+                        else ("backup" if use_backup_active else ("primary" if self.cfg.ble_device_uuid else "none"))
                     ),
-                    "session_device_role": (
-                        self.ble.get("session_device_role")
-                        if (self.cfg.ble_enabled and self.cfg.ble_device_uuid and self.cfg.ble_backup_device_uuid and self.ble.get("session_device_role") in ("primary", "backup", "pending"))
-                        else (
-                            "primary"
-                            if (self.cfg.ble_enabled and self.cfg.ble_device_uuid)
-                            else ("backup" if (self.cfg.ble_enabled and self.cfg.ble_backup_device_uuid) else "none")
-                        )
-                    ),
+                    "session_device_role": sess_role,
                     "manual_backup_override": bool(
                         self.cfg.ble_enabled
                         and self.cfg.ble_device_uuid
@@ -550,14 +509,14 @@ class MockLumiBackend:
                     "watch_locked_detected": bool(self.ble.get("watch_locked_detected", False)),
                     "auto_backup_reason": self.ble.get("auto_backup_reason"),
                     "active_device_uuid": (
-                        self.cfg.ble_device_uuid
-                        if self.cfg.ble_device_uuid
-                        else self.cfg.ble_backup_device_uuid
+                        self.cfg.ble_backup_device_uuid
+                        if use_backup_active
+                        else self.cfg.ble_device_uuid
                     ),
                     "active_device_name": (
-                        self.cfg.ble_device_name
-                        if self.cfg.ble_device_uuid
-                        else self.cfg.ble_backup_device_name
+                        self.cfg.ble_backup_device_name
+                        if use_backup_active
+                        else self.cfg.ble_device_name
                     ),
                     "screen_locked": self.screen_locked,
                     "light_sync_enabled": bool(self.cfg.ble_light_sync_enabled),
@@ -599,7 +558,7 @@ class MockLumiBackend:
             return {
                 "ok": True,
                 "app_name": "Lumi",
-                "version": "1.6.0",
+                "version": "2.0.0",
                 "language": self.cfg.language,
                 "resolved_language": lang,
                 "ui_theme": self.cfg.ui_theme,
@@ -664,6 +623,7 @@ class MockLumiBackend:
                 "display_gamma_fallback": bool(self.cfg.display_gamma_fallback),
                 "bright_lux_threshold": float(self.cfg.bright_lux_threshold),
                 "als_gate_enabled": bool(self.cfg.als_gate_enabled),
+                "als_gate_lux": float(self.cfg.als_gate_lux),
                 "auto_brightness_enabled": bool(self.cfg.auto_brightness_enabled),
                 "min_brightness": int(self.cfg.min_brightness),
                 "max_brightness": int(self.cfg.max_brightness),
@@ -704,18 +664,16 @@ class MockLumiBackend:
                 "rhythm_night_start_cap": int(self.cfg.rhythm_night_start_cap),
                 "rhythm_night_min_cap": int(self.cfg.rhythm_night_min_cap),
                 "rhythm_grace_minutes": int(self.cfg.rhythm_grace_minutes),
-                "menubar_show_min_battery": bool(self.cfg.menubar_show_min_battery),
-                "wireless_hud_enabled": bool(self.cfg.wireless_hud_enabled),
-                "wireless_low_battery_enabled": bool(self.cfg.wireless_low_battery_enabled),
-                "wireless_low_battery_threshold": int(self.cfg.wireless_low_battery_threshold),
-                "wireless_poll_minutes": int(self.cfg.wireless_poll_minutes),
+                "auto_update_enabled": bool(
+                    getattr(self.cfg, "auto_update_enabled", self.auto_update_enabled)
+                ),
                 "presence": copy.deepcopy(self.presence),
                 "cue": copy.deepcopy(self.cue),
                 "break_reminder": brk_state,
                 "focus": focus_state,
                 "rhythm": rhythm_dict,
                 "ble": ble_state,
-                "wireless": self._build_wireless_snapshot(),
+                "update": self._build_update_snapshot(),
             }
 
     def _localize_validation_error(self, exc: Exception) -> str:
@@ -745,6 +703,14 @@ class MockLumiBackend:
                     "ok": False,
                     "error": self._loc("无效的外观模式", "Invalid theme setting"),
                 }
+        if "auto_update_enabled" in body and type(body["auto_update_enabled"]) is not bool:
+            return {
+                "ok": False,
+                "error": self._loc(
+                    "auto_update_enabled 必须是布尔值",
+                    "auto_update_enabled must be a boolean",
+                ),
+            }
 
         try:
             validate_config_values(body)
@@ -765,10 +731,15 @@ class MockLumiBackend:
 
         defaults = AppConfig().to_dict()
         updated: dict[str, Any] = {}
+        if "auto_update_enabled" in body:
+            self.auto_update_enabled = bool(body["auto_update_enabled"])
+            if hasattr(self.cfg, "auto_update_enabled"):
+                self.cfg.auto_update_enabled = self.auto_update_enabled
+            updated["auto_update_enabled"] = self.auto_update_enabled
         for k, v in body.items():
             if k not in defaults:
                 continue
-            if k == "bright_lux_threshold":
+            if k in ("bright_lux_threshold", "als_gate_lux"):
                 v = _clamp_float(v, 10.0, 2000.0)
             elif k == "display_max_lux":
                 v = _clamp_float(v, 30.0, 2000.0)
@@ -1021,6 +992,14 @@ class MockLumiBackend:
                     self.device_online = True
                     self.lan_rpc_unresponsive = False
                     self.away_from_lan = False
+                    if self.last_known_power is None:
+                        self.last_known_power = (
+                            bool(self.unconfirmed_power["power"])
+                            if isinstance(self.unconfirmed_power, dict)
+                            and isinstance(self.unconfirmed_power.get("power"), bool)
+                            else True
+                        )
+                    self.unconfirmed_power = None
                 res.setdefault("ok", True)
                 res["state"] = self.get_state()
                 return res
@@ -1040,6 +1019,15 @@ class MockLumiBackend:
             }
 
         if act == "sync_state":
+            if self.device_online is True:
+                if self.last_known_power is None:
+                    self.last_known_power = (
+                        bool(self.unconfirmed_power["power"])
+                        if isinstance(self.unconfirmed_power, dict)
+                        and isinstance(self.unconfirmed_power.get("power"), bool)
+                        else True
+                    )
+                self.unconfirmed_power = None
             return {
                 "ok": True,
                 "online": self.device_online is True,
@@ -1403,47 +1391,164 @@ class MockLumiBackend:
             self.rhythm_engine.clear_manual_grace()
             return {"ok": True, "state": self.get_state()}
 
-        if act == "wireless_refresh":
-            return {"ok": True, "wireless": self._build_wireless_snapshot(), "state": self.get_state()}
-
-        if act == "wireless_audio_action":
-            if self.wireless_fail_next:
-                self.wireless_fail_next = False
-                return {
-                    "ok": False,
-                    "reason": "bluetooth_connect_failed",
-                    "error": self._loc("蓝牙音频切换失败", "Failed to switch wireless audio device"),
-                }
-            dev_id = str(body.get("device_id") or "")
-            audio_action = str(body.get("audio_action") or "")
-            target = next((d for d in self.wireless_devices if d.get("id") == dev_id), None)
-            if target is None:
-                return {
-                    "ok": False,
-                    "reason": "device_not_found",
-                    "error": self._loc("未找到无线音频设备", "Wireless audio device not found"),
-                }
-            if audio_action == "disconnect":
-                target["audio_connected"] = False
-                target["is_default_output"] = False
-                target["audio_state"] = "disconnected"
-            elif audio_action in ("connect", "set_output"):
-                for d in self.wireless_devices:
-                    if d.get("audio_routable"):
-                        d["is_default_output"] = False
-                target["audio_connected"] = True
-                target["is_default_output"] = True
-                target["audio_state"] = "active_output"
+        if act == "update_check":
+            now_ts = round(time.time(), 2)
+            cur_ver = str(self.update_state.get("current_version") or "2.0.0")
+            rel = self.mock_latest_release
+            self.update_state["checked_at"] = now_ts
+            self.update_state["error"] = None
+            self.update_state["error_code"] = None
+            if isinstance(rel, dict) and rel.get("error"):
+                self.update_state["state"] = "error"
+                self.update_state["error_code"] = str(rel.get("error_code") or "network")
+                self.update_state["error"] = str(rel["error"])
+                self.update_state["can_install"] = False
+            elif isinstance(rel, dict):
+                ver = str(
+                    rel.get("version")
+                    or rel.get("latest_version")
+                    or rel.get("tag_name")
+                    or ""
+                ).strip().lstrip("vV")
+                notes = str(rel.get("release_notes") or rel.get("body") or "")
+                total_b = int(rel.get("total_bytes") or 15728640)
+                self.update_state.update(
+                    {
+                        "latest_version": ver or None,
+                        "release_notes": notes,
+                        "release_url": rel.get("release_url")
+                        or rel.get("html_url")
+                        or (
+                            f"https://github.com/Amesa97/lumi-lightbar/releases/tag/v{ver}"
+                            if ver
+                            else None
+                        ),
+                        "published_at": rel.get("published_at"),
+                        "asset_name": rel.get("asset_name")
+                        or (f"Lumi-{ver}-arm64.dmg" if ver else None),
+                        "total_bytes": total_b,
+                    }
+                )
+                if ver and is_newer(ver, cur_ver):
+                    auto_on = bool(
+                        getattr(self.cfg, "auto_update_enabled", self.auto_update_enabled)
+                    )
+                    explicit_target = rel.get("target_state") or rel.get("state")
+                    next_st = (
+                        str(explicit_target)
+                        if explicit_target in ("ready", "available")
+                        else ("ready" if auto_on else "available")
+                    )
+                    if next_st == "ready":
+                        self.update_state.update(
+                            {
+                                "state": "ready",
+                                "progress": 1.0,
+                                "downloaded_bytes": total_b,
+                                "can_install": bool(rel.get("can_install", True)),
+                            }
+                        )
+                    else:
+                        self.update_state.update(
+                            {
+                                "state": "available",
+                                "progress": 0.0,
+                                "downloaded_bytes": 0,
+                                "can_install": False,
+                            }
+                        )
+                else:
+                    self.update_state.update(
+                        {
+                            "state": "up_to_date",
+                            "progress": 0.0,
+                            "downloaded_bytes": 0,
+                            "can_install": False,
+                        }
+                    )
             else:
+                self.update_state.update(
+                    {
+                        "state": "up_to_date",
+                        "latest_version": cur_ver,
+                        "progress": 0.0,
+                        "downloaded_bytes": 0,
+                        "can_install": False,
+                    }
+                )
+            return {
+                "ok": True,
+                "update": self._build_update_snapshot(),
+                "state": self.get_state(),
+            }
+
+        if act == "update_download":
+            cur_st = self.update_state.get("state")
+            latest_ver = self.update_state.get("latest_version")
+            cur_ver = str(self.update_state.get("current_version") or "2.0.0")
+            if cur_st == "ready":
+                return {
+                    "ok": True,
+                    "update": self._build_update_snapshot(),
+                    "state": self.get_state(),
+                }
+            if cur_st not in ("available", "error", "downloading") or not is_newer(
+                str(latest_ver or ""), cur_ver
+            ):
                 return {
                     "ok": False,
-                    "reason": "unknown_audio_action",
-                    "error": self._loc("不支持的音频操作", f"Unsupported audio action: {audio_action}"),
+                    "error_code": "not_ready",
+                    "error": self._loc("更新尚未准备就绪", "Update is not ready"),
+                    "update": self._build_update_snapshot(),
                 }
-            return {"ok": True, "wireless": self._build_wireless_snapshot(), "state": self.get_state()}
+            total_b = int(self.update_state.get("total_bytes") or 15728640)
+            can_inst = (
+                bool(self.mock_latest_release.get("can_install", True))
+                if isinstance(self.mock_latest_release, dict)
+                else True
+            )
+            self.update_state.update(
+                {
+                    "state": "ready",
+                    "progress": 1.0,
+                    "downloaded_bytes": total_b,
+                    "total_bytes": total_b,
+                    "error": None,
+                    "error_code": None,
+                    "can_install": can_inst,
+                }
+            )
+            return {
+                "ok": True,
+                "update": self._build_update_snapshot(),
+                "state": self.get_state(),
+            }
 
-        if act == "wireless_preview_hud":
-            return {"ok": True}
+        if act == "update_install":
+            snap = self._build_update_snapshot()
+            if snap.get("state") == "ready" and snap.get("can_install"):
+                self.update_state["state"] = "installing"
+                self.update_state["can_install"] = False
+                return {
+                    "ok": True,
+                    "update": self._build_update_snapshot(),
+                    "state": self.get_state(),
+                }
+            code = "no_bundle" if self.update_state.get("state") == "ready" else "not_ready"
+            err = (
+                self._loc(
+                    "当前不是从 Lumi.app 运行，无法自动安装",
+                    "Not running from Lumi.app bundle; cannot auto-install",
+                )
+                if code == "no_bundle"
+                else self._loc("更新尚未准备就绪", "Update is not ready")
+            )
+            return {
+                "ok": False,
+                "error": err,
+                "error_code": code,
+                "update": self._build_update_snapshot(),
+            }
 
         if act in ("toggle_login_item", "set_login_item"):
             if "enabled" in body and type(body["enabled"]) is bool:
@@ -1470,7 +1575,11 @@ class MockLumiBackend:
     def _apply_test_patch(self, patch: dict[str, Any]) -> None:
         cfg_defaults = AppConfig().to_dict()
         for k, v in patch.items():
-            if k in cfg_defaults:
+            if k == "auto_update_enabled":
+                self.auto_update_enabled = bool(v)
+                if hasattr(self.cfg, "auto_update_enabled"):
+                    self.cfg.auto_update_enabled = bool(v)
+            elif k in cfg_defaults:
                 setattr(self.cfg, k, copy.deepcopy(v))
             elif k == "ble" and isinstance(v, dict):
                 for bk, bv in v.items():
@@ -1487,8 +1596,12 @@ class MockLumiBackend:
                     self.rhythm_engine.activate_manual_grace(time.monotonic(), self.cfg)
                 elif v.get("manual_grace") is False:
                     self.rhythm_engine.clear_manual_grace()
-            elif k == "wireless_devices" and isinstance(v, list):
-                self.wireless_devices = copy.deepcopy(v)
+            elif k == "update" and isinstance(v, dict):
+                self.update_state.update(copy.deepcopy(v))
+                if "can_install" not in v and self.update_state.get("state") != "ready":
+                    self.update_state["can_install"] = False
+            elif k == "mock_latest_release":
+                self.mock_latest_release = copy.deepcopy(v)
             elif k == "ui_devices" and isinstance(v, list):
                 self.ui_devices = copy.deepcopy(v)
             elif k == "open_at_login":

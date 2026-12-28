@@ -476,8 +476,6 @@ class MenubarReview145Tests(unittest.TestCase):
 
         mock_ble = MagicMock()
         mock_ble.get_status.return_value = {"enabled": False}
-        mock_wireless = MagicMock()
-        mock_wireless.get_state.return_value = {}
 
         fake_app = MagicMock()
         fake_delegate = MagicMock()
@@ -486,7 +484,6 @@ class MenubarReview145Tests(unittest.TestCase):
              patch("lightbar_proximity.menubar.load_config", return_value=cfg), \
              patch("lightbar_proximity.menubar.MijiaLightController", return_value=mock_ctrl), \
              patch("lightbar_proximity.menubar.BLEProximityManager", return_value=mock_ble), \
-             patch("lightbar_proximity.menubar.WirelessCoordinator", return_value=mock_wireless), \
              patch("lightbar_proximity.menubar.AmbientLightReader", return_value=MagicMock()), \
              patch("lightbar_proximity.menubar.ExternalDisplayController", return_value=MagicMock()), \
              patch("lightbar_proximity.menubar.DashboardHTTPServer", side_effect=_fake_ui_server), \

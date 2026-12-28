@@ -10,6 +10,7 @@ import {
   openPopover,
   ensureDetailsOpenFor,
   assertDragStripClearance,
+  gotoTab,
 } from "./helpers.mjs";
 
 const chrome = checkChromeAvailability();
@@ -37,34 +38,46 @@ describe(
 
     // ==================== REQ-1: Popover Quick Controls ====================
 
-    it("T1-01: Popover initial render shows lamp name, lux, 3 auto pills, sliders, and #footDashBtn", async () => {
+    it("T1-01: Popover initial render shows two solid gradient cards, power badge, sliders, and 4 quick pills", async () => {
       const page = await openPopover(browser, server);
       try {
         const snap = await page.evaluate(`({
-          lampName: document.getElementById("popLampName").textContent.trim(),
-          lux: document.getElementById("popLuxVal").textContent.trim(),
+          glowTitle: document.getElementById("popGlowOpenBtn").textContent.trim(),
+          glowTooltip: document.getElementById("popGlowOpenBtn").getAttribute("title") || "",
+          powerLabel: document.getElementById("popPowerLabel").textContent.trim(),
+          powerPressed: document.getElementById("popPowerBtn").getAttribute("aria-pressed"),
           autoPower: document.getElementById("popAutoPowerBtn").classList.contains("active"),
           autoAmb: document.getElementById("popAutoAmbientBtn").classList.contains("active"),
           autoRhy: document.getElementById("popAutoRhythmBtn").classList.contains("active"),
+          focusLabel: document.getElementById("popFocusLabel").textContent.trim(),
+          focusStopHidden: document.getElementById("popFocusStopBtn").hidden,
           brightVal: document.getElementById("popBrightVal").textContent.trim(),
+          brightPct: document.getElementById("popBrightSlider").style.getPropertyValue("--pct"),
           ctVal: document.getElementById("popCtVal").textContent.trim(),
-          footVisible: !document.getElementById("footDashBtn").hidden,
+          guardTitle: document.getElementById("popGuardOpenBtn").textContent.trim(),
+          noLegacyFooter: document.getElementById("footDashBtn") === null,
         })`);
-        assert.ok(snap.lampName.length > 0);
-        assert.equal(snap.lux, "65 lx");
+        assert.equal(snap.glowTitle, "光感");
+        assert.ok(snap.glowTooltip.includes("米家屏幕挂灯 1S") && snap.glowTooltip.includes("65 lx"));
+        assert.equal(snap.powerLabel, "已开");
+        assert.equal(snap.powerPressed, "true");
         assert.equal(snap.autoPower, true);
         assert.equal(snap.autoAmb, true);
         assert.equal(snap.autoRhy, false);
+        assert.equal(snap.focusLabel, "专注 25m");
+        assert.equal(snap.focusStopHidden, true);
         assert.equal(snap.brightVal, "65%");
-        assert.equal(snap.ctVal, "4200 K");
-        assert.equal(snap.footVisible, true);
+        assert.ok(snap.brightPct.endsWith("%"));
+        assert.equal(snap.ctVal, "4200K");
+        assert.equal(snap.guardTitle, "随身");
+        assert.equal(snap.noLegacyFooter, true);
         page.assertZeroErrors("T1-01");
       } finally {
         await page.close();
       }
     });
 
-    it("T1-02: Popover #popPowerBtn toggles /api/power, aria-pressed, and .is-lit card state", async () => {
+    it("T1-02: Popover #popPowerBtn toggles /api/power, aria-pressed, #popPowerLabel, and .is-lit card state", async () => {
       const page = await openPopover(browser, server);
       try {
         assert.equal(
@@ -82,6 +95,10 @@ describe(
           await page.evaluate(`document.getElementById("popLampCard").classList.contains("is-lit")`),
           false,
         );
+        assert.equal(
+          await page.evaluate(`document.getElementById("popPowerLabel").textContent.trim()`),
+          "已关",
+        );
 
         await page.click("#popPowerBtn");
         await page.waitFor(
@@ -90,6 +107,10 @@ describe(
         );
         const onState = await server.apiGet("/api/state");
         assert.equal(onState.data.last_known_power, true);
+        assert.equal(
+          await page.evaluate(`document.getElementById("popPowerLabel").textContent.trim()`),
+          "已开",
+        );
         page.assertZeroErrors("T1-02");
       } finally {
         await page.close();
@@ -106,8 +127,8 @@ describe(
         );
         await page.setRangeValue("#popCtSlider", 3600, { commit: true });
         await page.waitFor(
-          'document.getElementById("popCtVal").textContent.trim() === "3600 K"',
-          { label: "popCtVal 3600 K" },
+          'document.getElementById("popCtVal").textContent.trim() === "3600K"',
+          { label: "popCtVal 3600K" },
         );
         await page.waitFor('!window.LumiClient.isBusy()', { label: "client idle" });
 
@@ -120,24 +141,44 @@ describe(
       }
     });
 
-    it("T1-04: Popover scene presets highlight active scene and #popRestoreBtn clears override", async () => {
+    it("T1-04: Popover #popFocusPillBtn/#popFocusStopBtn run focus lifecycle and #popRestoreBtn clears manual override", async () => {
       const page = await openPopover(browser, server);
       try {
-        await page.click("#popSceneWork");
+        // 1. Start -> Pause -> Resume -> Stop focus via #popFocusPillBtn & #popFocusStopBtn
+        await page.click("#popFocusPillBtn");
         await page.waitFor(
-          'document.getElementById("popSceneWork").classList.contains("active")',
-          { label: "popSceneWork active" },
+          'document.getElementById("popFocusPillBtn").getAttribute("aria-pressed") === "true" && !document.getElementById("popFocusStopBtn").hidden',
+          { label: "popFocusPillBtn running" },
         );
         let st = await server.apiGet("/api/state");
-        assert.equal(st.data.active_scene, "work");
-        assert.equal(st.data.last_known_brightness, 80);
+        assert.equal(st.data.focus.state, "running");
 
-        await page.click("#popSceneRest");
+        await page.click("#popFocusPillBtn");
         await page.waitFor(
-          'document.getElementById("popSceneRest").classList.contains("active")',
-          { label: "popSceneRest active" },
+          'document.getElementById("popFocusLabel").textContent.trim() === "已暂停"',
+          { label: "popFocusPillBtn paused" },
         );
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.focus.state, "paused_manual");
 
+        await page.click("#popFocusPillBtn");
+        await page.waitFor(
+          'document.getElementById("popFocusLabel").textContent.trim() === "专注"',
+          { label: "popFocusPillBtn resumed" },
+        );
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.focus.state, "running");
+
+        await page.click("#popFocusStopBtn");
+        await page.waitFor(
+          'document.getElementById("popFocusStopBtn").hidden && document.getElementById("popFocusClock").hidden',
+          { label: "popFocusStopBtn idle" },
+        );
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.focus.state, "idle");
+
+        // 2. Manual brightness slider reveals #popRestoreBtn; clicking it clears override
+        await page.setRangeValue("#popBrightSlider", 80, { commit: true });
         await page.waitFor('!document.getElementById("popRestoreBtn").hidden', {
           label: "popRestoreBtn visible",
         });
@@ -147,7 +188,6 @@ describe(
         });
         st = await server.apiGet("/api/state");
         assert.equal(st.data.manual_brightness_override, false);
-        assert.equal(st.data.active_scene, null);
         page.assertZeroErrors("T1-04");
       } finally {
         await page.close();
@@ -183,7 +223,7 @@ describe(
       }
     });
 
-    it("T1-06: Popover #popMoreMenu opens, resizes, switches theme/lang, and triggers dashboard entries", async () => {
+    it("T1-06: Popover #popMoreMenu & #popBrandBtn resize, switch theme/lang, and trigger dashboard entries", async () => {
       const page = await openPopover(browser, server);
       try {
         await server.testClearLog();
@@ -213,10 +253,18 @@ describe(
         assert.equal(st.data.language, "en");
         assert.equal(st.data.resolved_language, "en");
 
-        // Open auto rules -> sends open_dashboard("auto_rules")
+        // Open auto rules -> sends open_dashboard("auto_rules") and closes menu
         await page.click("#moreRulesBtn");
-        await sleep(80);
-        await page.click("#footDashBtn");
+        await sleep(60);
+
+        // Re-open menu and click #moreDashBtn -> sends open_dashboard(null)
+        await page.click("#popMoreBtn");
+        await page.waitFor('!document.getElementById("popMoreMenu").hidden');
+        await page.click("#moreDashBtn");
+        await sleep(60);
+
+        // Click #popBrandBtn -> sends open_dashboard(null)
+        await page.click("#popBrandBtn");
         await sleep(80);
 
         const log = await server.testGetLog();
@@ -225,7 +273,7 @@ describe(
           log.some((e) => e.action === "open_dashboard" && e.body?.tab === "auto_rules"),
         );
         assert.ok(
-          log.some((e) => e.action === "open_dashboard" && e.body?.tab === "lighting"),
+          log.filter((e) => e.action === "open_dashboard" && e.body?.tab === null).length >= 2,
         );
         page.assertZeroErrors("T1-06");
       } finally {
@@ -233,13 +281,13 @@ describe(
       }
     });
 
-    // ==================== REQ-2: Dashboard Nav & Drawer ====================
+    // ==================== REQ-2: Dashboard Nav & Auto Rules ====================
 
-    it("T1-07: Dashboard all 5 sidebar tabs switch .tab-panel.active and aria-selected", async () => {
+    it("T1-07: Dashboard all 6 sidebar tabs switch .tab-panel.active, and settings hides module sub-nav", async () => {
       const page = await openDashboard(browser, server);
       try {
-        for (const tab of ["rhythm", "proximity", "devices", "settings", "lighting"]) {
-          await page.click(`.nav-btn[data-tab="${tab}"]`);
+        for (const tab of ["rhythm", "devices", "proximity", "proximityAdv", "settings", "lighting"]) {
+          await gotoTab(page, tab);
           await page.waitFor(
             `document.getElementById("tab-${tab}").classList.contains("active")`,
             { label: `tab-${tab} active` },
@@ -248,6 +296,13 @@ describe(
             `document.querySelector('.nav-btn[data-tab="${tab}"]').getAttribute("aria-selected")`,
           );
           assert.equal(selected, "true");
+          if (tab === "settings") {
+            const subNavHidden = await page.evaluate(`
+              document.getElementById("appWindow").getAttribute("data-module") === "settings" &&
+              [...document.querySelectorAll(".nav-btn[data-module]")].every(b => b.hidden)
+            `);
+            assert.equal(subNavHidden, true, "Expected settings tab to hide all module sub-nav buttons");
+          }
         }
         page.assertZeroErrors("T1-07");
       } finally {
@@ -270,45 +325,47 @@ describe(
       }
     });
 
-    it("T1-09: #openAutoDrawerBtn opens #autoRulesDrawer, moves focus to #autoDrawerPanel, renders #lampCurveSvg", async () => {
+    it("T1-09: #openAutoDrawerBtn navigates to #tab-devices (#autoRulesSection & #curveSection) and renders curves", async () => {
       const page = await openDashboard(browser, server);
       try {
         await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden', {
-          label: "drawer open",
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")', {
+          label: "tab-devices active",
         });
         const snap = await page.evaluate(`({
-          activeId: document.activeElement?.id,
-          svgChildren: document.getElementById("lampCurveSvg")?.children.length || 0,
+          noLegacyDrawer: document.getElementById("autoRulesDrawer") === null,
+          rulesVisible: Boolean(document.getElementById("autoRulesSection")) && !document.getElementById("autoRulesSection").hidden,
+          curvesVisible: Boolean(document.getElementById("curveSection")) && !document.getElementById("curveSection").hidden,
+          lampSvgChildren: document.getElementById("lampCurveSvg")?.children.length || 0,
+          dispSvgChildren: document.getElementById("displayCurveSvg")?.children.length || 0,
         })`);
-        assert.equal(snap.activeId, "autoDrawerPanel");
-        assert.ok(snap.svgChildren > 0, "Expected #lampCurveSvg to have rendered primitives");
+        assert.equal(snap.noLegacyDrawer, true);
+        assert.equal(snap.rulesVisible, true);
+        assert.equal(snap.curvesVisible, true);
+        assert.ok(snap.lampSvgChildren > 0, "Expected #lampCurveSvg to have rendered primitives");
+        assert.ok(snap.dispSvgChildren > 0, "Expected #displayCurveSvg to have rendered primitives");
         page.assertZeroErrors("T1-09");
       } finally {
         await page.close();
       }
     });
 
-    it("T1-10: #closeAutoDrawerBtn and #autoDrawerBackdrop close #autoRulesDrawer and restore focus", async () => {
+    it("T1-10: #drawerBleLightState shows presence source and #drawerGoBleBtn transitions to #tab-proximity", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
-        await page.click("#closeAutoDrawerBtn");
-        await page.waitFor('document.getElementById("autoRulesDrawer").hidden');
-        assert.equal(
-          await page.evaluate(`document.activeElement?.id`),
-          "openAutoDrawerBtn",
+        const bleText = await page.evaluate(
+          `document.getElementById("drawerBleLightState").textContent.trim()`,
         );
+        assert.ok(bleText.includes("iPhone"), `Expected presence source to include iPhone, got ${bleText}`);
 
-        await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
-        // Click left edge over backdrop (outside 440px right-aligned panel)
-        await page.clickAt(50, 300);
-        await page.waitFor('document.getElementById("autoRulesDrawer").hidden');
+        await page.click("#drawerGoBleBtn");
+        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")', {
+          timeoutMs: 4000,
+          label: "tab-proximity active after #drawerGoBleBtn",
+        });
         assert.equal(
-          await page.evaluate(`document.activeElement?.id`),
-          "openAutoDrawerBtn",
+          await page.evaluate(`document.getElementById("appWindow").getAttribute("data-module")`),
+          "guard",
         );
         page.assertZeroErrors("T1-10");
       } finally {
@@ -316,34 +373,27 @@ describe(
       }
     });
 
-    it("T1-11: Tab and Shift+Tab focus wrap stays trapped inside #autoRulesDrawer while open", async () => {
+    it("T1-11: #autoRulesSection switches persist lock_sleep, clamshell_mode, lan_only, and remote_guard", async () => {
       const page = await openDashboard(browser, server);
       try {
         await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
-        await ensureDetailsOpenFor(page, "#remoteGuardSwitch");
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
-        // Focus last focusable element and press Tab -> wraps to first inside panel
-        const firstLast = await page.evaluate(`(() => {
-          const panel = document.getElementById("autoDrawerPanel");
-          const els = [...panel.querySelectorAll('button:not([disabled]), input:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')]
-            .filter(el => el.offsetParent !== null);
-          els[0].setAttribute("data-e2e-pos", "first");
-          els[els.length - 1].setAttribute("data-e2e-pos", "last");
-          els[els.length - 1].focus();
-          return { firstId: els[0].id, lastId: els[els.length - 1].id };
-        })()`);
-        await page.pressKey("Tab");
-        assert.equal(
-          await page.evaluate(`document.activeElement?.getAttribute("data-e2e-pos")`),
-          "first",
-        );
+        for (const sel of [
+          "#lockSleepSwitch",
+          "#clamshellModeSwitch",
+          "#lanOnlySwitch",
+          "#remoteGuardSwitch",
+        ]) {
+          await page.click(sel);
+          await page.waitFor('!window.LumiClient.isBusy()');
+        }
 
-        await page.pressKey("Tab", { shift: true });
-        assert.equal(
-          await page.evaluate(`document.activeElement?.getAttribute("data-e2e-pos")`),
-          "last",
-        );
+        const st = await server.apiGet("/api/state");
+        assert.equal(st.data.off_on_lock_sleep, false);
+        assert.equal(st.data.clamshell_mode_enabled, true);
+        assert.equal(st.data.auto_lan_only, false);
+        assert.equal(st.data.block_remote_unlock, false);
         page.assertZeroErrors("T1-11");
       } finally {
         await page.close();
@@ -431,37 +481,69 @@ describe(
       }
     });
 
-    it("T1-15: #alsGateSwitch toggles threshold controls; lux preset chips & #useCurrentLuxBtn save bright_lux_threshold", async () => {
+    it("T1-15: Lux threshold split — #luxPresetChips & #useCurrentLuxBtn save als_gate_lux while #brightThresholdRange saves bright_lux_threshold", async () => {
       const page = await openDashboard(browser, server);
       try {
         await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+
+        // Initially #alsGateSwitch is off so #alsThresholdControls is hidden
+        assert.equal(
+          await page.evaluate(`document.getElementById("alsThresholdControls").hidden`),
+          true,
+        );
 
         await page.click("#alsGateSwitch");
         await page.waitFor('!document.getElementById("alsThresholdControls").hidden');
         await page.waitFor('!window.LumiClient.isBusy()');
 
         await page.click('#luxPresetChips [data-lux="180"]');
+        await page.waitFor(
+          'document.querySelector(\'#luxPresetChips [data-lux="180"]\').classList.contains("active")',
+        );
         await page.waitFor('!window.LumiClient.isBusy()');
         let st = await server.apiGet("/api/state");
         assert.equal(st.data.als_gate_enabled, true);
-        assert.equal(st.data.bright_lux_threshold, 180);
+        assert.equal(st.data.als_gate_lux, 180);
+        assert.equal(st.data.bright_lux_threshold, 100);
 
         await page.click("#useCurrentLuxBtn");
+        await page.waitFor(
+          '!document.querySelector(\'#luxPresetChips [data-lux="180"]\').classList.contains("active")',
+        );
         await page.waitFor('!window.LumiClient.isBusy()');
         st = await server.apiGet("/api/state");
-        assert.equal(st.data.bright_lux_threshold, 65);
+        assert.equal(st.data.als_gate_lux, 65);
+        assert.equal(st.data.bright_lux_threshold, 100);
+
+        await page.setRangeValue("#brightThresholdRange", 220, { commit: true });
+        await sleep(320);
+        await page.waitFor('!window.LumiClient.isBusy()');
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.bright_lux_threshold, 220);
+        assert.equal(st.data.als_gate_lux, 65);
+
+        // Turning off #alsGateSwitch hides #alsThresholdControls again
+        await page.click("#alsGateSwitch");
+        await page.waitFor('document.getElementById("alsThresholdControls").hidden');
+        await page.waitFor('!window.LumiClient.isBusy()');
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.als_gate_enabled, false);
         page.assertZeroErrors("T1-15");
       } finally {
         await page.close();
       }
     });
 
-    it("T1-16: #lampMinRange and #lampMaxRange update #lampCurveSvg and persist min/max brightness", async () => {
+    it("T1-16: #lampMinRange and #lampMaxRange in #curveSection update #lampCurveSvg and persist min/max brightness", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click("#openAutoDrawerBtn");
-        await page.waitFor('!document.getElementById("autoRulesDrawer").hidden');
+        await gotoTab(page, "devices");
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+        assert.equal(
+          await page.evaluate(`document.querySelector("#lampMinRange").closest("details")`),
+          null,
+        );
 
         const svgBefore = await page.evaluate(`document.getElementById("lampCurveSvg").innerHTML`);
         await page.setRangeValue("#lampMinRange", 35, { commit: true });
@@ -482,12 +564,15 @@ describe(
       }
     });
 
-    it("T1-17: Display curve <details> sliders (#dispMinRange/#dispMaxRange/#dispMaxLuxRange) update #displayCurveSvg", async () => {
+    it("T1-17: Display curve sliders (#dispMinRange/#dispMaxRange/#dispMaxLuxRange) in #curveSection update #displayCurveSvg", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
-        await ensureDetailsOpenFor(page, "#dispMinRange");
+        assert.equal(
+          await page.evaluate(`document.querySelector("#dispMinRange").closest("details")`),
+          null,
+        );
 
         const svgBefore = await page.evaluate(`document.getElementById("displayCurveSvg").innerHTML`);
         await page.setRangeValue("#dispMinRange", 30, { commit: true });
@@ -515,7 +600,7 @@ describe(
     it("T1-18: Focus preset selection + start -> pause -> resume -> stop lifecycle", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="rhythm"]');
+        await gotoTab(page, "rhythm");
         await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
 
         await page.click('#focusPresetRow [data-focus-min="45"]');
@@ -550,7 +635,7 @@ describe(
     it("T1-19: Focus switches (#focusLightSwitch, #focusAutoRestSwitch, #focusAutoCycleSwitch) & CT/rest chips persist", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="rhythm"]');
+        await gotoTab(page, "rhythm");
         await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
 
         await ensureDetailsOpenFor(page, "#focusLightSwitch");
@@ -585,7 +670,7 @@ describe(
     it("T1-20: Break enable, interval/duration/reset chips & #breakResetBtn reset break meter", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="rhythm"]');
+        await gotoTab(page, "rhythm");
         await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
 
         await page.click("#breakEnabledSwitch");
@@ -619,21 +704,36 @@ describe(
       }
     });
 
-    it("T1-21: Enabling #rhythmEnabledSwitch renders #rhythmCurveSvg and shows #lampRhythmBadge", async () => {
+    it("T1-21: #rhythmGoDeskBtn navigates to #tab-lighting; #homeRhythmSwitch enables rhythm, updates #rhythmStateTag & #lampRhythmBadge", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="rhythm"]');
+        await gotoTab(page, "rhythm");
         await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
-        await page.click("#rhythmEnabledSwitch");
+        const beforeSnap = await page.evaluate(`({
+          noLegacySwitch: document.getElementById("rhythmEnabledSwitch") === null,
+          goDeskVisible: !document.getElementById("rhythmGoDeskBtn").hidden,
+          tagOk: document.getElementById("rhythmStateTag").classList.contains("ok"),
+        })`);
+        assert.equal(beforeSnap.noLegacySwitch, true);
+        assert.equal(beforeSnap.goDeskVisible, true);
+        assert.equal(beforeSnap.tagOk, false);
+
+        await page.click("#rhythmGoDeskBtn");
+        await page.waitFor('document.getElementById("tab-lighting").classList.contains("active")');
+        await page.click("#homeRhythmSwitch");
         await page.waitFor('!window.LumiClient.isBusy()');
-
-        const curveCount = await page.evaluate(
-          `document.getElementById("rhythmCurveSvg")?.children.length || 0`,
-        );
-        assert.ok(curveCount > 0);
-
-        await page.click('.nav-btn[data-tab="lighting"]');
         await page.waitFor('!document.getElementById("lampRhythmBadge").hidden');
+
+        await gotoTab(page, "rhythm");
+        await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
+        const afterSnap = await page.evaluate(`({
+          goDeskHidden: document.getElementById("rhythmGoDeskBtn").hidden,
+          tagOk: document.getElementById("rhythmStateTag").classList.contains("ok"),
+          curveCount: document.getElementById("rhythmCurveSvg")?.children.length || 0,
+        })`);
+        assert.equal(afterSnap.goDeskHidden, true);
+        assert.equal(afterSnap.tagOk, true);
+        assert.ok(afterSnap.curveCount > 0);
         page.assertZeroErrors("T1-21");
       } finally {
         await page.close();
@@ -644,7 +744,7 @@ describe(
       await server.testSetState({ rhythm_enabled: true, rhythm: { manual_grace: true } });
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="rhythm"]');
+        await gotoTab(page, "rhythm");
         await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
         await ensureDetailsOpenFor(page, "#rhythmMorningCtRange");
 
@@ -671,13 +771,13 @@ describe(
       const page = await openDashboard(browser, server);
       try {
         await server.testClearLog();
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
         await sleep(80);
         let log = await server.testGetLog();
         assert.ok(log.some((e) => e.action === "ble_scan_start"));
 
-        await page.click('.nav-btn[data-tab="lighting"]');
+        await gotoTab(page, "lighting");
         await page.waitFor('document.getElementById("tab-lighting").classList.contains("active")');
         await sleep(80);
         log = await server.testGetLog();
@@ -691,7 +791,7 @@ describe(
     it("T1-24: #bleDeviceDropdown selects discovered BLE device and syncs #bleSelectedName & #bleDeviceSelect", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
 
         await page.click("#bleDeviceDropdownBtn");
@@ -713,29 +813,73 @@ describe(
       }
     });
 
-    it("T1-25: Proximity action switches persist ble_enabled, wake, auto_unlock, auto_lock, light_sync", async () => {
+    it("T1-25: Proximity #bleStateSeg, #bleUnlockModeSeg, #bleLockMethodSeg, #bleScanMinChips, and approach/leave/light switches persist", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
 
+        // 3-state segmented control: on -> paused -> off -> on
+        await page.click('#bleStateSeg [data-ble-state="paused"]');
+        await page.waitFor('!window.LumiClient.isBusy()');
+        let st = await server.apiGet("/api/state");
+        assert.equal(st.data.ble.enabled, true);
+        assert.equal(st.data.ble.paused, true);
+        assert.equal(await page.evaluate(`!document.getElementById("blePausedTag").hidden`), true);
+
+        await page.click('#bleStateSeg [data-ble-state="off"]');
+        await page.waitFor('!window.LumiClient.isBusy()');
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.ble.enabled, false);
+        assert.equal(st.data.ble.paused, false);
+
+        await page.click('#bleStateSeg [data-ble-state="on"]');
+        await page.waitFor('!window.LumiClient.isBusy()');
+
+        // Segmented modes & scan filter chips on #tab-proximity
+        await page.click('#bleUnlockModeSeg [data-unlock-mode="wake"]');
+        await page.waitFor('!window.LumiClient.isBusy()');
+        await page.click('#bleLockMethodSeg [data-lock-method="screensaver"]');
+        await page.waitFor('!window.LumiClient.isBusy()');
+        await page.click('#bleScanMinChips [data-val="-80"]');
+        await page.waitFor('!window.LumiClient.isBusy()');
+
+        // Approach, leave, and light switches on #tab-proximity
         for (const id of [
           "#bleWakeSwitch",
           "#bleAutoUnlockSwitch",
           "#bleAutoLockSwitch",
+          "#bleSleepDispSwitch",
+          "#blePauseMediaSwitch",
+          "#bleNotifyLockSwitch",
+          "#bleAwayLockGuardSwitch",
           "#bleLightSyncSwitch",
-          "#bleEnabledSwitch",
         ]) {
           await page.click(id);
           await page.waitFor('!window.LumiClient.isBusy()');
         }
+        assert.equal(
+          await page.evaluate(`!document.getElementById("bleAwayLockGuardIntervalRow").hidden`),
+          true,
+        );
+        await page.click('#bleAwayLockGuardIntervalChips [data-val="10"]');
+        await page.waitFor('!window.LumiClient.isBusy()');
 
-        const st = await server.apiGet("/api/state");
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.ble.enabled, true);
+        assert.equal(st.data.ble.paused, false);
+        assert.equal(st.data.ble.wake_without_unlocking, true);
+        assert.equal(st.data.ble.use_screensaver, true);
+        assert.equal(st.data.ble.scan_min_rssi, -80);
         assert.equal(st.data.ble.wake_on_proximity, false);
         assert.equal(st.data.ble.auto_unlock_enabled, false);
         assert.equal(st.data.ble.auto_lock_enabled, false);
+        assert.equal(st.data.ble.sleep_display_on_lock, true);
+        assert.equal(st.data.ble.pause_now_playing, true);
+        assert.equal(st.data.ble.notify_on_lock, false);
+        assert.equal(st.data.ble.away_lock_guard_enabled, true);
+        assert.equal(st.data.ble.away_lock_guard_interval_minutes, 10);
         assert.equal(st.data.ble.light_sync_enabled, false);
-        assert.equal(st.data.ble.enabled, false);
         page.assertZeroErrors("T1-25");
       } finally {
         await page.close();
@@ -746,7 +890,7 @@ describe(
       await server.testSetState({ ble: { accessibility_trusted: false } });
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
         await server.testClearLog();
 
@@ -784,27 +928,34 @@ describe(
       }
     });
 
-    it("T1-27: #bleAdvancedDetails renders 4-stage diagnostics, RSSI sliders, chips, and #bleScriptRow toggle", async () => {
+    it("T1-27: #tab-proximityAdv (#bleAdvancedDetails div) renders 4-stage diagnostics, RSSI sliders, localized duration chips, passive & script switches", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="proximity"]');
-        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
-        await ensureDetailsOpenFor(page, "#bleStage1");
+        await gotoTab(page, "proximityAdv");
+        await page.waitFor('document.getElementById("tab-proximityAdv").classList.contains("active")');
 
-        const stagesOk = await page.evaluate(`
-          ["bleStage1","bleStage2","bleStage3"].every(id => document.getElementById(id).classList.contains("ok")) &&
-          document.getElementById("bleStage4Val").textContent.includes("09:10:00")
-        `);
-        assert.equal(stagesOk, true);
+        const advSnap = await page.evaluate(`({
+          tagName: document.getElementById("bleAdvancedDetails")?.tagName,
+          stagesOk: ["bleStage1","bleStage2","bleStage3"].every(id => document.getElementById(id).classList.contains("ok")) &&
+            document.getElementById("bleStage4Val").textContent.includes("09:10:00"),
+          dur30s: document.querySelector('#bleTimeoutChips [data-val="30"]')?.textContent.trim(),
+          dur2m: document.querySelector('#bleTimeoutChips [data-val="120"]')?.textContent.trim(),
+        })`);
+        assert.equal(advSnap.tagName, "DIV");
+        assert.equal(advSnap.stagesOk, true);
+        assert.equal(advSnap.dur30s, "30 秒");
+        assert.equal(advSnap.dur2m, "2 分钟");
 
         await page.setRangeValue("#bleUnlockRssiRange", -58, { commit: true });
         await sleep(340);
+        await page.waitFor('!window.LumiClient.isBusy()');
+        await page.click('#bleApproachDelayChips [data-val="2"]');
         await page.waitFor('!window.LumiClient.isBusy()');
         await page.click('#bleLockDelayChips [data-val="15"]');
         await page.waitFor('!window.LumiClient.isBusy()');
         await page.click('#bleTimeoutChips [data-val="120"]');
         await page.waitFor('!window.LumiClient.isBusy()');
-        await page.click('#bleScanMinChips [data-val="-80"]');
+        await page.click("#blePassiveSwitch");
         await page.waitFor('!window.LumiClient.isBusy()');
         await page.click("#bleEventScriptSwitch");
         await page.waitFor('!document.getElementById("bleScriptRow").hidden');
@@ -812,9 +963,10 @@ describe(
 
         const st = await server.apiGet("/api/state");
         assert.equal(st.data.ble.unlock_rssi, -58);
+        assert.equal(st.data.ble.approach_delay, 2);
         assert.equal(st.data.ble.lock_delay, 15);
         assert.equal(st.data.ble.signal_timeout, 120);
-        assert.equal(st.data.ble.scan_min_rssi, -80);
+        assert.equal(st.data.ble.passive_mode, true);
         assert.equal(st.data.ble.run_event_script, true);
         page.assertZeroErrors("T1-27");
       } finally {
@@ -822,12 +974,12 @@ describe(
       }
     });
 
-    // ==================== REQ-6: Mijia Picker, Light Groups & Wireless ====================
+    // ==================== REQ-6: Mijia Picker, Light Groups, Two-Block Popover & Auto-Update ====================
 
     it("T1-28: #primaryPickerList selects primary light and updates state", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
         // Click second picker item (mock_lamp_2)
@@ -849,7 +1001,7 @@ describe(
     it("T1-29: Group composer creates a new multi-light group with preset name and selected devices", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
         await page.click("#newLightGroupBtn");
@@ -870,7 +1022,7 @@ describe(
     it("T1-30: Existing light group supports edit, sync toggle, power control, and delete", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
         // Edit first group name
@@ -903,128 +1055,195 @@ describe(
       }
     });
 
-    it("T1-31: Legacy group_devices fallback controls grp_default in Popover (and Dashboard under M1)", async () => {
+    it("T1-31: Legacy group_devices fallback controls grp_default in Dashboard and renders clean two-card Popover", async () => {
       await server.testReset("legacy_group");
       const pop = await openPopover(browser, server);
       try {
-        await pop.waitFor('!document.getElementById("popGroupBar").hidden');
-        await server.testClearLog();
-        await pop.click("#popGroupBar .pop-group-row button:first-of-type");
-        await pop.waitFor('!window.LumiClient.isBusy()');
-
-        const log = await server.testGetLog();
-        assert.ok(
-          log.some((e) => e.action === "group_power" && e.body?.group_id === "grp_default"),
-          "Expected Popover /api/group_power call with group_id=grp_default",
+        const noLegacyGroupBar = await pop.evaluate(
+          `document.getElementById("popGroupBar") === null && !document.getElementById("popSlidersWrap").hidden`,
         );
-        const st = await server.apiGet("/api/state");
-        assert.equal(st.data.last_group_power, true);
-        assert.equal(st.data.last_group_id, "grp_default");
-        assert.equal(st.data.last_group_include_primary, true);
+        assert.equal(noLegacyGroupBar, true);
         pop.assertZeroErrors("T1-31 popover");
-      } finally {
-        await pop.close();
-      }
-
-      if (INCLUDE_M1) {
-        const dash = await openDashboard(browser, server);
-        try {
-          await dash.click('.nav-btn[data-tab="devices"]');
-          await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
-          const hasPrimaryPill = await dash.evaluate(
-            `Boolean(document.querySelector(".light-group-card .group-member-pill.is-primary"))`,
-          );
-          assert.equal(hasPrimaryPill, true, "Expected grp_default to render primary lamp pill (include_primary=true)");
-          await server.testClearLog();
-          await dash.click(".light-group-card .light-group-controls button:nth-child(3)");
-          await dash.waitFor('!window.LumiClient.isBusy()');
-          const log = await server.testGetLog();
-          assert.ok(
-            log.some((e) => e.action === "control_light_group" && e.body?.group_id === "grp_default"),
-            "Expected Dashboard legacy group fallback to use grp_default",
-          );
-          const dashSt = await server.apiGet("/api/state");
-          assert.equal(dashSt.data.last_group_id, "grp_default");
-          assert.equal(dashSt.data.last_group_include_primary, true);
-          dash.assertZeroErrors("T1-31 dashboard");
-        } finally {
-          await dash.close();
-        }
-      }
-    });
-
-    it("T1-32: Wireless section renders battery pills and audio connect/disconnect controls in Dashboard & Popover", async () => {
-      const pop = await openPopover(browser, server);
-      try {
-        const popText = await pop.evaluate(`document.getElementById("popWirelessList").textContent`);
-        assert.ok(popText.includes("AirPods Pro"));
-        assert.ok(popText.includes("88%"));
-        assert.ok(popText.includes("15%"));
-
-        // Disconnect default audio output
-        await pop.click("#popWirelessList .pop-w-row .pop-mini-btn");
-        await pop.waitFor('!window.LumiClient.isBusy()');
-        let st = await server.apiGet("/api/state");
-        assert.equal(st.data.wireless.devices[0].audio_connected, false);
-        assert.equal(st.data.wireless.devices[0].is_default_output, false);
-        pop.assertZeroErrors("T1-32 popover");
       } finally {
         await pop.close();
       }
 
       const dash = await openDashboard(browser, server);
       try {
-        await dash.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(dash, "devices");
         await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
-        // Reconnect from Dashboard
-        await dash.click("#wirelessActiveList .w-card .chip-btn");
+        const hasPrimaryPill = await dash.evaluate(
+          `Boolean(document.querySelector(".light-group-card .group-member-pill.is-primary"))`,
+        );
+        assert.equal(hasPrimaryPill, true, "Expected grp_default to render primary lamp pill (include_primary=true)");
+        await server.testClearLog();
+        await dash.click(".light-group-card .light-group-controls button:nth-child(3)");
         await dash.waitFor('!window.LumiClient.isBusy()');
-        const st = await server.apiGet("/api/state");
-        assert.equal(st.data.wireless.devices[0].is_default_output, true);
-        dash.assertZeroErrors("T1-32 dashboard");
+        const log = await server.testGetLog();
+        assert.ok(
+          log.some((e) => e.action === "control_light_group" && e.body?.group_id === "grp_default"),
+          "Expected Dashboard legacy group fallback to use grp_default",
+        );
+        const dashSt = await server.apiGet("/api/state");
+        assert.equal(dashSt.data.last_group_id, "grp_default");
+        assert.equal(dashSt.data.last_group_include_primary, true);
+        dash.assertZeroErrors("T1-31 dashboard");
       } finally {
         await dash.close();
       }
     });
 
-    it("T1-33: Wireless <details> settings toggle HUD, low battery, preview HUD, threshold & poll chips", async () => {
-      const page = await openDashboard(browser, server);
+    it("T1-32: Two-Block Popover renders 光感 + 随身 (#popGuardCard) with #popBlePauseBtn, unlock/lock toggles, lock-now, and module entry buttons", async () => {
+      const pop = await openPopover(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="devices"]');
-        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
-        await ensureDetailsOpenFor(page, "#wirelessHudSwitch");
         await server.testClearLog();
+        const snap = await pop.evaluate(`({
+          guardVisible: Boolean(document.getElementById("popGuardCard")) && !document.getElementById("popGuardCard").hidden,
+          dotNear: document.getElementById("popGuardStatusDot")?.classList.contains("is-near"),
+          pillText: document.getElementById("popGuardStatusPill")?.textContent.trim() || "",
+          subText: document.getElementById("popGuardSub")?.textContent.trim() || "",
+          noLegacyPauseInMenu: document.getElementById("moreBlePauseBtn") === null,
+          noLegacySeg: document.getElementById("popBleStateSeg") === null,
+          unlockPressed: document.getElementById("popBleUnlockBtn")?.getAttribute("aria-pressed"),
+          lockPressed: document.getElementById("popBleLockBtn")?.getAttribute("aria-pressed"),
+          pauseText: document.getElementById("popBlePauseBtn")?.textContent.trim(),
+          pausePressed: document.getElementById("popBlePauseBtn")?.getAttribute("aria-pressed"),
+        })`);
+        assert.equal(snap.guardVisible, true);
+        assert.equal(snap.dotNear, true);
+        assert.equal(snap.pillText, "在身边");
+        assert.ok(snap.subText.includes("iPhone"), `Expected #popGuardSub to display bound device iPhone, got: ${snap.subText}`);
+        assert.ok(snap.subText.includes("-55 dBm"), `Expected #popGuardSub to display RSSI -55 dBm, got: ${snap.subText}`);
+        assert.equal(snap.noLegacyPauseInMenu, true);
+        assert.equal(snap.noLegacySeg, true);
+        assert.equal(snap.unlockPressed, "true");
+        assert.equal(snap.lockPressed, "true");
+        assert.equal(snap.pauseText, "暂停");
+        assert.equal(snap.pausePressed, "false");
 
-        await page.click("#wirelessHudSwitch");
-        await page.waitFor('!window.LumiClient.isBusy()');
-        await page.click("#wirelessLowBattSwitch");
-        await page.waitFor('!window.LumiClient.isBusy()');
-        await page.click("#wirelessHudPreviewBtn");
-        await page.click('#wirelessThreshChips [data-w-thresh="25"]');
-        await page.waitFor('!window.LumiClient.isBusy()');
-        await page.click('#wirelessPollChips [data-w-poll="10"]');
-        await page.waitFor('!window.LumiClient.isBusy()');
+        // 3-state #popBlePauseBtn in Popover: pause -> resume -> enable from off
+        await pop.click("#popBlePauseBtn");
+        await pop.waitFor('document.getElementById("popBlePauseBtn").getAttribute("aria-pressed") === "true"');
+        let st = await server.apiGet("/api/state");
+        assert.equal(st.data.ble.enabled, true);
+        assert.equal(st.data.ble.paused, true);
 
-        const st = await server.apiGet("/api/state");
-        assert.equal(st.data.wireless_hud_enabled, false);
-        assert.equal(st.data.wireless_low_battery_enabled, false);
-        assert.equal(st.data.wireless_low_battery_threshold, 25);
-        assert.equal(st.data.wireless_poll_minutes, 10);
+        await pop.click("#popBlePauseBtn");
+        await pop.waitFor('document.getElementById("popBlePauseBtn").getAttribute("aria-pressed") === "false"');
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.ble.paused, false);
+
+        await server.testSetState({ ble_enabled: false });
+        await pop.evaluate(`window.__lbRefresh()`);
+        await pop.waitFor('document.getElementById("popBlePauseBtn").textContent.trim() === "开启"');
+        await pop.click("#popBlePauseBtn");
+        await pop.waitFor('document.getElementById("popBlePauseBtn").textContent.trim() === "暂停"');
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.ble.enabled, true);
+        assert.equal(st.data.ble.paused, false);
+
+        // Quick toggles & lock now
+        await pop.click("#popBleUnlockBtn");
+        await pop.waitFor('document.getElementById("popBleUnlockBtn").getAttribute("aria-pressed") === "false"');
+        await pop.click("#popBleLockBtn");
+        await pop.waitFor('document.getElementById("popBleLockBtn").getAttribute("aria-pressed") === "false"');
+        await pop.click("#popBleLockNowBtn");
+        await pop.waitFor('!window.LumiClient.isBusy()');
+
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.ble.auto_unlock_enabled, false);
+        assert.equal(st.data.ble.auto_lock_enabled, false);
+
+        await pop.click("#popGlowOpenBtn");
+        await sleep(60);
+        await pop.click("#popGuardOpenBtn");
+        await sleep(60);
 
         const log = await server.testGetLog();
-        assert.ok(log.some((e) => e.action === "wireless_preview_hud"));
-        page.assertZeroErrors("T1-33");
+        assert.ok(log.some((e) => e.action === "ble_lock_now"));
+        assert.ok(log.some((e) => e.action === "open_dashboard" && e.body?.tab === "lighting"));
+        assert.ok(log.some((e) => e.action === "open_dashboard" && e.body?.tab === "proximity"));
+        pop.assertZeroErrors("T1-32");
       } finally {
-        await page.close();
+        await pop.close();
+      }
+    });
+
+    it("T1-33: In-app Auto-Update flow (#aboutCard check -> available/ready + release notes -> #footUpdateBadge & #popUpdateBar -> update_install)", async () => {
+      await server.testSetState({
+        mock_latest_release: {
+          version: "2.1.0",
+          release_notes: "- 光感 / 随身双板块分屏\n- 内置签名校验自动更新",
+          can_install: true,
+        },
+      });
+      const dash = await openDashboard(browser, server);
+      try {
+        await gotoTab(dash, "settings");
+        await dash.waitFor('document.getElementById("tab-settings").classList.contains("active")');
+        assert.equal(
+          await dash.evaluate(`document.getElementById("aboutVersionTag").textContent.trim()`),
+          "v2.0.0",
+        );
+
+        // Toggle #autoUpdateSwitch off so manual check stops at 'available' first
+        await dash.click("#autoUpdateSwitch");
+        await dash.waitFor('!window.LumiClient.isBusy()');
+        let st = await server.apiGet("/api/state");
+        assert.equal(st.data.auto_update_enabled, false);
+
+        // Step 1: Check for updates -> 'available'
+        await dash.click("#updateActionBtn");
+        await dash.waitFor('!window.LumiClient.isBusy()');
+        await dash.waitFor('!document.getElementById("updateNotesBox").hidden');
+        const availSnap = await dash.evaluate(`({
+          notes: document.getElementById("updateNotesBox").textContent,
+          footBadgeVisible: !document.getElementById("footUpdateBadge").hidden,
+        })`);
+        assert.ok(availSnap.notes.includes("光感 / 随身双板块分屏"));
+        assert.equal(availSnap.footBadgeVisible, true);
+
+        // Step 2: Download update -> 'ready'
+        await dash.click("#updateActionBtn");
+        await dash.waitFor('!window.LumiClient.isBusy()');
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.update.state, "ready");
+        assert.equal(st.data.update.can_install, true);
+
+        // Re-enable #autoUpdateSwitch and verify persistence
+        await dash.click("#autoUpdateSwitch");
+        await dash.waitFor('!window.LumiClient.isBusy()');
+        st = await server.apiGet("/api/state");
+        assert.equal(st.data.auto_update_enabled, true);
+        dash.assertZeroErrors("T1-33 dash");
+      } finally {
+        await dash.close();
+      }
+
+      // Step 3: Popover shows #popUpdateBar in 'ready' state and triggers update_install
+      const pop = await openPopover(browser, server);
+      try {
+        await server.testClearLog();
+        await pop.waitFor('!document.getElementById("popUpdateBar").hidden');
+        const barText = await pop.evaluate(`document.getElementById("popUpdateText").textContent.trim()`);
+        assert.ok(barText.includes("2.1.0"), `Expected #popUpdateText to mention 2.1.0, got: ${barText}`);
+
+        await pop.click("#popUpdateBtn");
+        await pop.waitFor('!window.LumiClient.isBusy()');
+        const log = await server.testGetLog();
+        assert.ok(log.some((e) => e.action === "update_install"));
+        pop.assertZeroErrors("T1-33 pop");
+      } finally {
+        await pop.close();
       }
     });
 
     // ==================== REQ-7: Settings & Diagnostics ====================
 
-    it("T1-34: #langSeg switches language (auto -> zh -> en) updating [data-i18n] and document.documentElement.lang", async () => {
+    it("T1-34: #langSeg switches language (auto -> zh -> en) updating [data-i18n], [data-dur-sec], and document.documentElement.lang", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="settings"]');
+        await gotoTab(page, "settings");
         await page.waitFor('document.getElementById("tab-settings").classList.contains("active")');
 
         await page.click('#langSeg [data-lang="en"]');
@@ -1034,6 +1253,12 @@ describe(
           await page.evaluate(`document.querySelector('#tab-settings h1').textContent.trim()`),
           "Settings",
         );
+        const enDur = await page.evaluate(`({
+          s30: document.querySelector('#breakDurationChips [data-break-dur="30"]')?.textContent.trim(),
+          m2: document.querySelector('#breakDurationChips [data-break-dur="120"]')?.textContent.trim(),
+        })`);
+        assert.equal(enDur.s30, "30s");
+        assert.equal(enDur.m2, "2 min");
         let st = await server.apiGet("/api/state");
         assert.equal(st.data.language, "en");
         assert.equal(st.data.resolved_language, "en");
@@ -1045,6 +1270,12 @@ describe(
           await page.evaluate(`document.querySelector('#tab-settings h1').textContent.trim()`),
           "偏好设置",
         );
+        const zhDur = await page.evaluate(`({
+          s30: document.querySelector('#breakDurationChips [data-break-dur="30"]')?.textContent.trim(),
+          m2: document.querySelector('#breakDurationChips [data-break-dur="120"]')?.textContent.trim(),
+        })`);
+        assert.equal(zhDur.s30, "30 秒");
+        assert.equal(zhDur.m2, "2 分钟");
         st = await server.apiGet("/api/state");
         assert.equal(st.data.language, "zh");
         assert.equal(st.data.resolved_language, "zh");
@@ -1057,7 +1288,7 @@ describe(
     it("T1-35: #themeSeg switches theme (auto -> light -> dark) updating html[data-theme]", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="settings"]');
+        await gotoTab(page, "settings");
         await page.waitFor('document.getElementById("tab-settings").classList.contains("active")');
 
         await page.click('#themeSeg [data-theme="dark"]');
@@ -1077,10 +1308,10 @@ describe(
       }
     });
 
-    it("T1-36: Settings toggles #menubarMinBattSwitch, #settingsFocusMenubarSwitch, and renders 4 #systemStatusPills", async () => {
+    it("T1-36: Settings toggles #settingsFocusMenubarSwitch, #autoUpdateSwitch, and renders 4 #systemStatusPills", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="settings"]');
+        await gotoTab(page, "settings");
         await page.waitFor('document.getElementById("tab-settings").classList.contains("active")');
 
         assert.equal(
@@ -1088,14 +1319,14 @@ describe(
           4,
         );
 
-        await page.click("#menubarMinBattSwitch");
-        await page.waitFor('!window.LumiClient.isBusy()');
         await page.click("#settingsFocusMenubarSwitch");
+        await page.waitFor('!window.LumiClient.isBusy()');
+        await page.click("#autoUpdateSwitch");
         await page.waitFor('!window.LumiClient.isBusy()');
 
         const st = await server.apiGet("/api/state");
-        assert.equal(st.data.menubar_show_min_battery, true);
         assert.equal(st.data.menubar_show_focus_timer, true);
+        assert.equal(st.data.auto_update_enabled, false);
         page.assertZeroErrors("T1-36");
       } finally {
         await page.close();
@@ -1108,19 +1339,11 @@ describe(
       async () => {
         const page = await openDashboard(browser, server);
         try {
-          await page.click('.nav-btn[data-tab="settings"]');
+          await gotoTab(page, "settings");
           await page.waitFor('document.getElementById("tab-settings").classList.contains("active")');
           await server.testClearLog();
 
-          // Locate Open-at-Login checkbox inside #tab-settings beyond the two existing ones
-          const selector = await page.evaluate(`(() => {
-            const cbs = [...document.querySelectorAll('#tab-settings input[type="checkbox"]')];
-            const extra = cbs.find(el => el.id !== "menubarMinBattSwitch" && el.id !== "settingsFocusMenubarSwitch");
-            return extra && extra.id ? "#" + extra.id : null;
-          })()`);
-          assert.ok(selector, "Expected Open-at-Login checkbox in #tab-settings");
-
-          await page.click(selector);
+          await page.click("#openAtLoginSwitch");
           await page.waitFor('!window.LumiClient.isBusy()');
           const st = await server.apiGet("/api/state");
           assert.equal(st.data.open_at_login, true);
@@ -1135,11 +1358,11 @@ describe(
       },
     );
 
-    it("T1-38: Diagnostics buttons (#probeLanBtn, #syncActionBtn, #openLogBtn, #quitAppBtn) invoke expected actions", async () => {
+    it("T1-38: Diagnostics buttons (#probeLanBtn & #syncActionBtn on #tab-devices; #openLogBtn & #quitAppBtn on #tab-settings) invoke expected actions", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await page.click('.nav-btn[data-tab="settings"]');
-        await page.waitFor('document.getElementById("tab-settings").classList.contains("active")');
+        await gotoTab(page, "devices");
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
         await server.testClearLog();
 
         await page.click("#probeLanBtn");
@@ -1147,6 +1370,9 @@ describe(
         await page.waitFor('!window.LumiClient.isBusy()');
         await page.click("#syncActionBtn");
         await page.waitFor('!window.LumiClient.isBusy()');
+
+        await gotoTab(page, "settings");
+        await page.waitFor('document.getElementById("tab-settings").classList.contains("active")');
         await page.click("#openLogBtn");
         await page.click("#quitAppBtn");
         await page.waitFor('!window.LumiClient.isBusy()');

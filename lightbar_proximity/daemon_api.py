@@ -137,6 +137,7 @@ def build_ui_state(rt: DaemonRuntime) -> dict[str, Any]:
         "display_gamma_fallback": cur_cfg.display_gamma_fallback,
         "bright_lux_threshold": cur_cfg.bright_lux_threshold,
         "als_gate_enabled": cur_cfg.als_gate_enabled,
+        "als_gate_lux": cur_cfg.als_gate_lux,
         "auto_brightness_enabled": cur_cfg.auto_brightness_enabled,
         "min_brightness": cur_cfg.min_brightness,
         "max_brightness": cur_cfg.max_brightness,
@@ -179,12 +180,8 @@ def build_ui_state(rt: DaemonRuntime) -> dict[str, Any]:
         "rhythm_night_start_cap": cur_cfg.rhythm_night_start_cap,
         "rhythm_night_min_cap": cur_cfg.rhythm_night_min_cap,
         "rhythm_grace_minutes": cur_cfg.rhythm_grace_minutes,
-        "menubar_show_min_battery": cur_cfg.menubar_show_min_battery,
-        "wireless_hud_enabled": cur_cfg.wireless_hud_enabled,
-        "wireless_low_battery_enabled": cur_cfg.wireless_low_battery_enabled,
-        "wireless_low_battery_threshold": cur_cfg.wireless_low_battery_threshold,
-        "wireless_poll_minutes": cur_cfg.wireless_poll_minutes,
-        "wireless": rt.wireless_coord.get_state(),
+        "auto_update_enabled": cur_cfg.auto_update_enabled,
+        "update": rt.get_update_status(),
         **login_item_state,
         **rt.wellness.get_snapshot(time.monotonic(), datetime.now(), cur_cfg),
     }
@@ -383,22 +380,35 @@ def _handle_ui_subaction(rt: DaemonRuntime, act: str, body: dict[str, Any], lang
         return rt.submit_task("break_ctl", sub_action="reset")
     if act == "rhythm_restore":
         return rt.submit_task("rhythm_ctl", sub_action="restore")
-    if act == "wireless_refresh":
-        rt.state["last_wireless_poll_ts"] = time.monotonic()
-        snap = rt.wireless_coord.refresh(force=True)
+    if act == "update_check":
+        if rt.updater is None:
+            return {"ok": False, "error": "更新模块未初始化"}
+        st = rt.updater.check(force=True)
+        if st.get("state") == "available" and rt.state["config"].auto_update_enabled:
+            st = rt.updater.download_async()
         rt.schedule_ui_refresh()
-        return {"ok": True, "wireless": snap}
-    if act == "wireless_audio_action":
-        dev_id = str(body.get("device_id") or "").strip()
-        audio_act = str(body.get("audio_action") or "").strip()
-        return rt.wireless_coord.perform_audio_action(dev_id, audio_act, lang=lang)
-    if act == "wireless_preview_hud":
+        return {"ok": True, "update": st}
+    if act == "update_download":
+        if rt.updater is None:
+            return {"ok": False, "error": "更新模块未初始化"}
+        st = rt.updater.download_async()
+        rt.schedule_ui_refresh()
+        return {"ok": True, "update": st}
+    if act == "update_install":
+        if rt.updater is None:
+            return {"ok": False, "error": "更新模块未初始化"}
+        res = rt.updater.install()
+        if not res.get("ok"):
+            return {
+                "ok": False,
+                "error": res.get("error") or "无法安装更新",
+                "error_code": res.get("error_code"),
+                "update": rt.updater.status(),
+            }
         delegate = rt.state.get("delegate")
-        if delegate is None:
-            return {"ok": False, "error": rt.env._tr(lang, "界面尚未就绪", "UI delegate is not ready")}
-        preview_dev = rt.wireless_coord.build_hud_preview_device()
-        rt.env.AppHelper.callAfter(delegate._show_wireless_hud, preview_dev)
-        return {"ok": True}
+        if delegate is not None:
+            rt.env.AppHelper.callAfter(delegate.onMenuQuit_, None)
+        return {"ok": True, "update": rt.updater.status()}
     if act in ("toggle_login_item", "set_login_item"):
         enabled_arg = body.get("enabled") if "enabled" in body else None
         res = rt.env._set_login_item_state(
@@ -456,7 +466,7 @@ def handle_ui_action(rt: DaemonRuntime, route: str, body: dict[str, Any]) -> dic
     return {"ok": False, "error": rt.env._tr(lang, f"未知路由: {route}", f"Unknown route: {route}")}
 
 
-def _handle_ipc_status(rt: DaemonRuntime) -> dict[str, Any]:
+def build_status_payload(rt: DaemonRuntime) -> dict[str, Any]:
     with rt.lock:
         cur_cfg = rt.state["config"]
         snap_away = rt.state["away_from_lan"]
@@ -513,6 +523,7 @@ def _handle_ipc_status(rt: DaemonRuntime) -> dict[str, Any]:
         "off_on_lock_sleep": cur_cfg.off_on_lock_sleep,
         "clamshell_mode_enabled": cur_cfg.clamshell_mode_enabled,
         "als_gate_enabled": cur_cfg.als_gate_enabled,
+        "als_gate_lux": cur_cfg.als_gate_lux,
         "bright_lux_threshold": cur_cfg.bright_lux_threshold,
         "auto_brightness_enabled": cur_cfg.auto_brightness_enabled,
         "min_brightness": cur_cfg.min_brightness,
@@ -543,10 +554,14 @@ def _handle_ipc_status(rt: DaemonRuntime) -> dict[str, Any]:
         "screen_locked": snap_locked,
         "last_event_summary": snap_summary,
         "last_event_time": snap_last_evt_time,
-        "ble": rt.env.sanitize_wireless_payload(rt.ble_manager.get_status(screen_locked=snap_locked)),
-        "wireless": rt.wireless_coord.get_state(),
+        "ble": rt.env.sanitize_payload(rt.ble_manager.get_status(screen_locked=snap_locked)),
+        "auto_update_enabled": cur_cfg.auto_update_enabled,
+        "update": rt.get_update_status(),
         **rt.wellness.get_snapshot(time.monotonic(), datetime.now(), cur_cfg),
     }
+
+
+_handle_ipc_status = build_status_payload
 
 
 def handle_ipc_request(rt: DaemonRuntime, req: dict[str, Any]) -> dict[str, Any]:
@@ -555,16 +570,7 @@ def handle_ipc_request(rt: DaemonRuntime, req: dict[str, Any]) -> dict[str, Any]
     if cmd == "ping":
         return {"ok": True, "pid": os.getpid(), "version": rt.env.__version__}
     if cmd == "status":
-        return _handle_ipc_status(rt)
-    if cmd == "battery":
-        sub_act = str(req.get("action") or "status")
-        if sub_act == "refresh":
-            rt.state["last_wireless_poll_ts"] = time.monotonic()
-            wsnap = rt.wireless_coord.refresh(force=True)
-            rt.schedule_ui_refresh()
-        else:
-            wsnap = rt.wireless_coord.get_state(refresh_if_stale_sec=30.0)
-        return {"ok": True, "daemon_running": True, "wireless": wsnap}
+        return build_status_payload(rt)
     if cmd == "focus":
         return rt.submit_task(
             "focus_ctl",

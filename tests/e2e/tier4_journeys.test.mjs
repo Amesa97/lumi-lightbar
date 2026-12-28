@@ -10,12 +10,13 @@ import {
   ensureDetailsOpenFor,
   assertNoHorizontalOverflow,
   assertPopoverIntegrity,
+  gotoTab,
 } from "./helpers.mjs";
 
 const chrome = checkChromeAvailability();
 
 describe(
-  "Tier 4: Real-World End-to-End User Journeys (T4-01..T4-07)",
+  "Tier 4: Real-World End-to-End User Journeys (T4-01..T4-08)",
   { skip: !chrome.available ? chrome.skipReason : false },
   () => {
     let server;
@@ -40,7 +41,7 @@ describe(
       const dash = await openDashboard(browser, server);
       try {
         await assertNoHorizontalOverflow(dash, "T4-01 initial");
-        await dash.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(dash, "devices");
         await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
 
         // 1. Bind primary lamp
@@ -56,7 +57,7 @@ describe(
         await dash.waitFor('document.getElementById("groupComposerBox").hidden');
 
         // 3. Pair BLE device
-        await dash.click('.nav-btn[data-tab="proximity"]');
+        await gotoTab(dash, "proximity");
         await dash.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
         await dash.click("#bleDeviceDropdownBtn");
         await dash.waitFor('!document.getElementById("bleDeviceDropdownMenu").hidden');
@@ -64,7 +65,7 @@ describe(
         await dash.waitFor('!window.LumiClient.isBusy()');
 
         // 4. Switch to Lighting tab and verify bound device + group
-        await dash.click('.nav-btn[data-tab="lighting"]');
+        await gotoTab(dash, "lighting");
         await dash.waitFor('document.getElementById("tab-lighting").classList.contains("active")');
         await assertNoHorizontalOverflow(dash, "T4-01 bound");
         dash.assertZeroErrors("T4-01 dash");
@@ -78,12 +79,18 @@ describe(
         await assertPopoverIntegrity(pop, "T4-01 pop");
         const popSnap = await pop.evaluate(`({
           slidersVisible: !document.getElementById("popSlidersWrap").hidden,
-          groupVisible: !document.getElementById("popGroupBar").hidden,
-          groupText: document.getElementById("popGroupBar").textContent,
+          glowTitleAttr: document.getElementById("popGlowOpenBtn").getAttribute("title") || "",
+          powerLabel: document.getElementById("popPowerLabel").textContent.trim(),
+          guardVisible: !document.getElementById("popGuardCard").hidden,
+          guardStatus: document.getElementById("popGuardStatusPill").textContent.trim(),
+          guardSub: document.getElementById("popGuardSub").textContent,
         })`);
         assert.equal(popSnap.slidersVisible, true);
-        assert.equal(popSnap.groupVisible, true);
-        assert.ok(popSnap.groupText.includes("书房桌面"));
+        assert.ok(popSnap.glowTitleAttr.includes("米家屏幕挂灯 1S"));
+        assert.equal(popSnap.powerLabel, "已开");
+        assert.equal(popSnap.guardVisible, true);
+        assert.equal(popSnap.guardStatus, "在身边");
+        assert.ok(popSnap.guardSub.includes("iPhone"));
         pop.assertZeroErrors("T4-01 pop");
       } finally {
         await pop.close();
@@ -101,7 +108,7 @@ describe(
         await pop.click("#moreThemeBtn");
         await pop.waitFor('document.documentElement.getAttribute("data-theme") === "dark"');
         await pop.waitFor('!window.LumiClient.isBusy()');
-        await pop.click("#footDashBtn");
+        await pop.click("#moreDashBtn");
         pop.assertZeroErrors("T4-02 pop");
       } finally {
         await pop.close();
@@ -115,25 +122,25 @@ describe(
           "dark",
         );
 
-        // Open drawer, adjust lux threshold & lamp min/max, toggle LAN-only inside nested details, Escape
+        // Navigate to #tab-devices via #openAutoDrawerBtn, adjust split lux gate & curve, toggle LAN-only
         await dash.click("#openAutoDrawerBtn");
-        await dash.waitFor('!document.getElementById("autoRulesDrawer").hidden');
+        await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
         await dash.click("#alsGateSwitch");
+        await dash.waitFor('!document.getElementById("alsThresholdControls").hidden');
         await dash.waitFor('!window.LumiClient.isBusy()');
-        await dash.setRangeValue("#brightThresholdRange", 130, { commit: true });
+        await dash.click('#luxPresetChips [data-lux="130"]');
+        await dash.waitFor('!window.LumiClient.isBusy()');
+        await dash.setRangeValue("#brightThresholdRange", 180, { commit: true });
         await sleep(320);
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.setRangeValue("#lampMinRange", 30, { commit: true });
         await sleep(320);
         await dash.waitFor('!window.LumiClient.isBusy()');
-        await ensureDetailsOpenFor(dash, "#lanOnlySwitch");
         await dash.click("#lanOnlySwitch");
         await dash.waitFor('!window.LumiClient.isBusy()');
-        await dash.pressKey("Escape");
-        await dash.waitFor('document.getElementById("autoRulesDrawer").hidden');
 
         // Focus workflow on Rhythm tab
-        await dash.click('.nav-btn[data-tab="rhythm"]');
+        await gotoTab(dash, "rhythm");
         await dash.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
         await ensureDetailsOpenFor(dash, "#focusLightSwitch");
         await dash.click("#focusLightSwitch");
@@ -164,6 +171,10 @@ describe(
           await popVerify.evaluate(`document.documentElement.getAttribute("data-theme")`),
           "dark",
         );
+        assert.equal(
+          await popVerify.evaluate(`document.getElementById("popFocusLabel").textContent.trim()`),
+          "Focus 35m",
+        );
         await assertNoHorizontalOverflow(popVerify, "T4-02 popVerify");
         popVerify.assertZeroErrors("T4-02 popVerify");
       } finally {
@@ -174,21 +185,26 @@ describe(
     it("T4-03: Circadian rhythm & break tuning (Break chips/reset -> Rhythm curve edits -> manual grace restore)", async () => {
       const dash = await openDashboard(browser, server);
       try {
-        await dash.click('.nav-btn[data-tab="rhythm"]');
+        await gotoTab(dash, "rhythm");
         await dash.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
 
         await dash.click("#breakEnabledSwitch");
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.click('#breakIntervalChips [data-break-int="30"]');
         await dash.waitFor('!window.LumiClient.isBusy()');
-        await ensureDetailsOpenFor(dash, "#breakDurationChips");
         await dash.click('#breakDurationChips [data-break-dur="30"]');
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.click("#breakResetBtn");
         await dash.waitFor('!window.LumiClient.isBusy()');
 
-        await dash.click("#rhythmEnabledSwitch");
+        // Enable circadian rhythm via #rhythmGoDeskBtn -> #homeRhythmSwitch on #tab-lighting
+        await dash.click("#rhythmGoDeskBtn");
+        await dash.waitFor('document.getElementById("tab-lighting").classList.contains("active")');
+        await dash.click("#homeRhythmSwitch");
         await dash.waitFor('!window.LumiClient.isBusy()');
+
+        await gotoTab(dash, "rhythm");
+        await dash.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
         await ensureDetailsOpenFor(dash, "#rhythmMorningCtRange");
 
         const svgBefore = await dash.evaluate(`document.getElementById("rhythmCurveSvg").innerHTML`);
@@ -199,12 +215,12 @@ describe(
         assert.notEqual(svgAfter, svgBefore);
 
         // Trigger manual override on lighting tab -> rhythm grace activates -> restore on Rhythm tab
-        await dash.click('.nav-btn[data-tab="lighting"]');
+        await gotoTab(dash, "lighting");
         await dash.setRangeValue("#lampCtSlider", 3300, { commit: true });
         await sleep(240);
         await dash.waitFor('!window.LumiClient.isBusy()');
 
-        await dash.click('.nav-btn[data-tab="rhythm"]');
+        await gotoTab(dash, "rhythm");
         await dash.waitFor('!document.getElementById("rhythmRestoreBtn").hidden');
         await dash.click("#rhythmRestoreBtn");
         await dash.waitFor('document.getElementById("rhythmRestoreBtn").hidden');
@@ -224,7 +240,7 @@ describe(
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.waitFor('!document.getElementById("homeDisplayRestoreBtn").hidden');
 
-        await dash.click('.nav-btn[data-tab="devices"]');
+        await gotoTab(dash, "devices");
         await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
         await ensureDetailsOpenFor(dash, "#dispMinRange");
 
@@ -244,43 +260,66 @@ describe(
       }
     });
 
-    it("T4-05: Wireless audio & peripheral management + failure recovery", async () => {
+    it("T4-05: Two-block Presence & In-App Auto-Update end-to-end journey", async () => {
+      await server.testSetState({
+        mock_latest_release: {
+          version: "2.1.0",
+          release_notes: "- Dual-module UI\n- Signed auto-updater",
+          can_install: true,
+        },
+      });
       const pop = await openPopover(browser, server);
       try {
-        // Disconnect AirPods
-        await pop.click("#popWirelessList .pop-w-row .pop-mini-btn");
-        await pop.waitFor('!window.LumiClient.isBusy()');
-
-        // Trigger failure on reconnect -> verify error toast (under M1, strictly localized reason, never HTTP 200)
-        await server.testSetState({ wireless_fail_next: true });
-        await pop.click("#popWirelessList .pop-w-row .pop-mini-btn");
-        await pop.waitFor('document.getElementById("popToast").classList.contains("show")');
-        if (INCLUDE_M1) {
-          const msg = await pop.evaluate(`document.getElementById("popToast").textContent.trim()`);
-          assert.equal(msg.includes("HTTP 200"), false);
-        }
-        await pop.waitFor('!window.LumiClient.isBusy()');
-        pop.assertZeroErrors("T4-05 pop");
+        await pop.click("#popBlePauseBtn");
+        await pop.waitFor('document.getElementById("popBlePauseBtn").getAttribute("aria-pressed") === "true"');
+        await pop.click("#popBlePauseBtn");
+        await pop.waitFor('document.getElementById("popBlePauseBtn").getAttribute("aria-pressed") === "false"');
+        await pop.click("#popGuardOpenBtn");
+        await sleep(80);
+        pop.assertZeroErrors("T4-05 pop1");
       } finally {
         await pop.close();
       }
 
       const dash = await openDashboard(browser, server);
       try {
-        await dash.click('.nav-btn[data-tab="devices"]');
-        await ensureDetailsOpenFor(dash, "#wirelessLowBattSwitch");
-        await dash.click('#wirelessThreshChips [data-w-thresh="15"]');
-        await dash.waitFor('!window.LumiClient.isBusy()');
-        await dash.click("#wirelessRefreshBtn");
+        await dash.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+        await dash.click('#bleUnlockModeSeg [data-unlock-mode="wake"]');
         await dash.waitFor('!window.LumiClient.isBusy()');
 
-        await dash.click('.nav-btn[data-tab="settings"]');
-        await dash.click("#menubarMinBattSwitch");
+        // Click #footVerBtn -> transitions to #tab-settings and hides module sub-nav
+        await dash.click("#footVerBtn");
+        await dash.waitFor('document.getElementById("tab-settings").classList.contains("active")', {
+          timeoutMs: 4000,
+        });
+        assert.equal(
+          await dash.evaluate(`[...document.querySelectorAll(".nav-btn[data-module]")].every(b => b.hidden)`),
+          true,
+        );
+
+        // Run update check -> ready with auto_update_enabled=true -> #footUpdateBadge & #updateNotesBox visible
+        await dash.click("#updateActionBtn");
         await dash.waitFor('!window.LumiClient.isBusy()');
+        await dash.waitFor('!document.getElementById("footUpdateBadge").hidden');
+        await dash.waitFor('!document.getElementById("updateNotesBox").hidden');
         await assertNoHorizontalOverflow(dash, "T4-05 dash");
         dash.assertZeroErrors("T4-05 dash");
       } finally {
         await dash.close();
+      }
+
+      const popInstall = await openPopover(browser, server);
+      try {
+        await server.testClearLog();
+        await popInstall.waitFor('!document.getElementById("popUpdateBar").hidden');
+        await popInstall.click("#popUpdateBtn");
+        await popInstall.waitFor('!window.LumiClient.isBusy()');
+        const log = await server.testGetLog();
+        assert.ok(log.some((e) => e.action === "update_install"));
+        await assertNoHorizontalOverflow(popInstall, "T4-05 popInstall");
+        popInstall.assertZeroErrors("T4-05 popInstall");
+      } finally {
+        await popInstall.close();
       }
     });
 
@@ -320,7 +359,7 @@ describe(
     it("T4-07: Settings, diagnostics & multi-language audit (zh/en/auto, light/dark/auto, probes, zero leaked state)", async () => {
       const dash = await openDashboard(browser, server);
       try {
-        await dash.click('.nav-btn[data-tab="settings"]');
+        await gotoTab(dash, "settings");
         await dash.waitFor('document.getElementById("tab-settings").classList.contains("active")');
 
         for (const langVal of ["en", "auto", "zh"]) {
@@ -336,26 +375,56 @@ describe(
         }
 
         if (INCLUDE_M1) {
-          const loginSel = await dash.evaluate(`(() => {
-            const cbs = [...document.querySelectorAll('#tab-settings input[type="checkbox"]')];
-            const extra = cbs.find(el => el.id !== "menubarMinBattSwitch" && el.id !== "settingsFocusMenubarSwitch");
-            return extra && extra.id ? "#" + extra.id : null;
-          })()`);
-          assert.ok(loginSel, "Expected Open-at-Login checkbox in #tab-settings");
-          await dash.click(loginSel);
+          await dash.click("#openAtLoginSwitch");
           await dash.waitFor('!window.LumiClient.isBusy()');
           const stLogin = await server.apiGet("/api/state");
           assert.equal(stLogin.data.open_at_login, true);
         }
 
+        await dash.click("#openLogBtn");
+
+        await gotoTab(dash, "devices");
+        await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
         await dash.click("#probeLanBtn");
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.click("#syncActionBtn");
         await dash.waitFor('!window.LumiClient.isBusy()');
-        await dash.click("#openLogBtn");
 
         await assertNoHorizontalOverflow(dash, "T4-07 final");
         dash.assertZeroErrors("T4-07");
+      } finally {
+        await dash.close();
+      }
+    });
+
+    it("T4-08: 光感 / 随身 split home -> module colors -> segmented switch -> version opens settings", async () => {
+      const dash = await openDashboard(browser, server, { keepSplash: true });
+      try {
+        assert.equal(await dash.evaluate(`!document.getElementById("moduleSplash").hidden`), true);
+        await dash.waitFor(`/^v\\d/.test(document.getElementById("splashVerBtn").textContent)`);
+
+        await dash.click('.splash-half[data-module="guard"]');
+        await dash.waitFor(`document.getElementById("moduleSplash").hidden`, { timeoutMs: 4000 });
+        assert.equal(await dash.evaluate(`document.getElementById("tab-proximity").classList.contains("active")`), true);
+        assert.equal(await dash.evaluate(`document.getElementById("appWindow").getAttribute("data-module")`), "guard");
+        assert.equal(await dash.evaluate(`document.getElementById("navBtnLighting").hidden`), true);
+
+        await gotoTab(dash, "proximityAdv");
+        await dash.waitFor(`document.getElementById("tab-proximityAdv").classList.contains("active")`);
+
+        await dash.click('.module-seg-btn[data-module="glow"]');
+        await dash.waitFor(`document.getElementById("tab-lighting").classList.contains("active")`, { timeoutMs: 4000 });
+        assert.equal(await dash.evaluate(`document.getElementById("appWindow").getAttribute("data-module")`), "glow");
+
+        await dash.click("#brandVerBtn");
+        await dash.waitFor(`document.getElementById("tab-settings").classList.contains("active")`);
+        assert.equal(await dash.evaluate(`document.getElementById("appWindow").getAttribute("data-module")`), "settings");
+
+        await dash.click("#brandHomeBtn .brand-wordmark");
+        await dash.waitFor(`!document.getElementById("moduleSplash").hidden`);
+        await dash.click("#splashVerBtn");
+        await dash.waitFor(`document.getElementById("moduleSplash").hidden && document.getElementById("tab-settings").classList.contains("active")`);
+        dash.assertZeroErrors("T4-08");
       } finally {
         await dash.close();
       }

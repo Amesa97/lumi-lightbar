@@ -96,7 +96,6 @@ def create_initial_daemon_state(
     display_controller: Any,
     wellness: Any,
     initial_clamshell: bool,
-    initial_wireless_poll_ts: float = 0.0,
 ) -> LockedState:
     """构造守护进程全局共享状态的 LockedState 实例。"""
     return LockedState(
@@ -146,8 +145,7 @@ def create_initial_daemon_state(
             "remote_active_cached": False,
             "last_remote_check_ts": 0.0,
             "ble_manager": None,
-            "wireless_coord": None,
-            "last_wireless_poll_ts": initial_wireless_poll_ts,
+            "updater": None,
             "last_als_poll_ts": 0.0,
             "last_als_sample_ts": 0.0,
             "queue": queue.Queue(),

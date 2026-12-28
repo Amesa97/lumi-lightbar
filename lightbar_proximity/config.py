@@ -187,6 +187,8 @@ class AppConfig:
     brightness_piid: int = 2
     als_gate_enabled: bool = False
     bright_lux_threshold: float = 100.0
+    # 「光线充足时不开灯」的门槛；与调光曲线的满亮照度（bright_lux_threshold）分开调节
+    als_gate_lux: float = 100.0
     auto_brightness_enabled: bool = True
     min_brightness: int = 25
     max_brightness: int = 85
@@ -279,12 +281,8 @@ class AppConfig:
     rhythm_night_start_cap: int = 80
     rhythm_night_min_cap: int = 35
     rhythm_grace_minutes: int = 90
-    # 无线设备电量与音频快捷控制（Wireless & Battery）
-    menubar_show_min_battery: bool = False
-    wireless_hud_enabled: bool = True
-    wireless_low_battery_enabled: bool = True
-    wireless_low_battery_threshold: int = 20
-    wireless_poll_minutes: int = 6
+    # 应用内自动更新
+    auto_update_enabled: bool = True
 
     def has_ble_device(self) -> bool:
         """是否已配置任意近场蓝牙设备（主设备或备用设备）。"""
@@ -332,14 +330,13 @@ CONFIG_INT_BOUNDS: dict[str, tuple[int, int]] = {
     "rhythm_night_start_cap": (10, 100),
     "rhythm_night_min_cap": (10, 100),
     "rhythm_grace_minutes": (5, 720),
-    "wireless_low_battery_threshold": (5, 50),
-    "wireless_poll_minutes": (1, 30),
 }
 
 CONFIG_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
     "als_poll_seconds": (0.1, 3600.0),
     "display_max_lux": (1.0, 100000.0),
     "bright_lux_threshold": (1.0, 100000.0),
+    "als_gate_lux": (1.0, 100000.0),
 }
 
 SIMPLE_BOOL_CONFIG_KEYS: tuple[str, ...] = (
@@ -353,6 +350,7 @@ SIMPLE_BOOL_CONFIG_KEYS: tuple[str, ...] = (
     "display_auto_brightness_enabled",
     "display_gamma_fallback",
     "group_sync_enabled",
+    "auto_update_enabled",
 )
 
 BLE_BOOL_CONFIG_KEYS: tuple[str, ...] = (
@@ -388,9 +386,6 @@ WELLNESS_BOOL_CONFIG_KEYS: tuple[str, ...] = (
     "focus_auto_cycle",
     "menubar_show_focus_timer",
     "rhythm_enabled",
-    "menubar_show_min_battery",
-    "wireless_hud_enabled",
-    "wireless_low_battery_enabled",
 )
 
 RHYTHM_TIME_CONFIG_KEYS: tuple[str, ...] = (
@@ -426,8 +421,6 @@ DIRECT_INT_CONFIG_UPDATE_KEYS: tuple[str, ...] = (
     "rhythm_night_start_cap",
     "rhythm_night_min_cap",
     "rhythm_grace_minutes",
-    "wireless_low_battery_threshold",
-    "wireless_poll_minutes",
 )
 
 
@@ -591,6 +584,9 @@ def load_config(path: Path = CONFIG_PATH) -> AppConfig:
         if pri_uuid and bak_uuid and pri_uuid == bak_uuid:
             filtered.pop("ble_backup_device_uuid", None)
             filtered.pop("ble_backup_device_name", None)
+    if "als_gate_lux" not in raw and "bright_lux_threshold" in filtered:
+        # v2.0 之前两件事共用一个照度值；升级时沿用原值，行为保持不变
+        filtered["als_gate_lux"] = filtered["bright_lux_threshold"]
     if "supported_modes" in filtered and not isinstance(filtered["supported_modes"], list):
         filtered["supported_modes"] = []
     if "group_devices" in filtered and not isinstance(filtered["group_devices"], list):

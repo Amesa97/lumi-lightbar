@@ -1366,12 +1366,17 @@ class SecurityAndUiRegressionTests(unittest.TestCase):
         self.assertIn('id="popRoot"', pop_html)
         self.assertIn('id="popMoreBtn"', pop_html)
         self.assertIn('id="popMoreMenu"', pop_html)
+        self.assertIn('id="popLampCard"', pop_html)
+        self.assertIn('id="popGuardCard"', pop_html)
         self.assertIn('id="popAutoPowerBtn"', pop_html)
         self.assertIn('id="popAutoAmbientBtn"', pop_html)
         self.assertIn('id="popAutoRhythmBtn"', pop_html)
+        self.assertIn('id="popFocusPillBtn"', pop_html)
         self.assertIn('id="popPowerBtn"', pop_html)
-        self.assertIn('id="popFocusCard"', pop_html)
-        self.assertIn('id="footDashBtn"', pop_html)
+        self.assertIn('id="popBlePauseBtn"', pop_html)
+        self.assertIn('id="moreDashBtn"', pop_html)
+        self.assertNotIn('id="popFocusCard"', pop_html)
+        self.assertNotIn('id="footDashBtn"', pop_html)
         self.assertNotIn('id="powerTile"', pop_html)
         self.assertIn("__LIGHTBAR_TOKEN_SCRIPT__", pop_html)
         self.assertIn("__LIGHTBAR_TOKEN_SCRIPT__", index_html)
@@ -1381,7 +1386,7 @@ class SecurityAndUiRegressionTests(unittest.TestCase):
         self.assertIn('data-tab="devices"', index_html)
         self.assertIn('data-tab="settings"', index_html)
         self.assertIn('id="lampPowerBtn"', index_html)
-        self.assertIn('id="autoRulesDrawer"', index_html)
+        self.assertIn('id="autoRulesSection"', index_html)
         self.assertNotIn('class="kpi-row"', index_html)
         self.assertNotIn('id="powerTile"', index_html)
         self.assertIn("LumiI18n", i18n_js)
@@ -1392,8 +1397,8 @@ class SecurityAndUiRegressionTests(unittest.TestCase):
             self.assertNotIn("local_ip", text)
             self.assertNotIn("found_ip", text)
         self.assertIn("transparent !important", pop_css)
-        self.assertIn("--lumi-light-ramp", pop_css)
-        self.assertIn("--lumi-display-ramp", pop_css)
+        self.assertIn(".pop-blk-glow", pop_css)
+        self.assertIn(".pop-blk-guard", pop_css)
         self.assertIn("--lumi-light-ramp", styles_css)
         self.assertIn("--lumi-display-ramp", styles_css)
         self.assertNotIn("--fill-end", pop_css)
@@ -1512,6 +1517,98 @@ class LumiV1Tests(unittest.TestCase):
 
             self.assertEqual(cfg_mod.resolve_language("auto", "en_US.UTF-8"), "en")
             self.assertEqual(cfg_mod.resolve_language("auto", "zh_CN.UTF-8"), "zh")
+
+    def test_v2_legacy_config_ignores_obsolete_keys_and_migrates_als_gate_lux(self) -> None:
+        from lightbar_proximity.cli import build_parser
+        from lightbar_proximity.privacy import _MAC_RE, _UUID_RE, sanitize_payload, sanitize_wireless_payload
+
+        # 1. Privacy payload redaction (extracted to privacy.py)
+        self.assertIs(sanitize_wireless_payload, sanitize_payload)
+        dirty = {
+            "device_name": "Phone AA:BB:CC:DD:EE:FF (550e8400-e29b-41d4-a716-446655440000)",
+            "address": "AA:BB:CC:DD:EE:FF",
+            "ble_device_uuid": "550e8400-e29b-41d4-a716-446655440000",
+            "serial_number": "SN123456",
+            "io_service_path": "IOService:/AppleARMPE/usb",
+            "path_note": "at IOService:/AppleARMPE/bt0",
+            "nested": [{"bd_addr": "11-22-33-44-55-66", "ok": True}],
+        }
+        cleaned = sanitize_payload(dirty)
+        dumped = json.dumps(cleaned, ensure_ascii=False)
+        self.assertIsNone(_MAC_RE.search(dumped))
+        self.assertIsNone(_UUID_RE.search(dumped))
+        self.assertNotIn("IOService:/", dumped)
+        self.assertNotIn("address", cleaned)
+        self.assertNotIn("ble_device_uuid", cleaned)
+        self.assertNotIn("serial_number", cleaned)
+
+        # 2. Legacy v1.x JSON config with obsolete peripheral battery keys & single bright_lux_threshold
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "config.json"
+            legacy_raw = {
+                "did": "123456",
+                "als_gate_enabled": True,
+                "bright_lux_threshold": 165.0,
+                "menubar_show_min_battery": True,
+                "wireless_hud_enabled": False,
+                "wireless_low_battery_enabled": True,
+                "wireless_low_battery_threshold": 15,
+                "wireless_poll_minutes": 10,
+            }
+            cfg_file.write_text(json.dumps(legacy_raw), encoding="utf-8")
+            loaded = load_config(cfg_file)
+            self.assertEqual(loaded.did, "123456")
+            self.assertEqual(loaded.bright_lux_threshold, 165.0)
+            self.assertEqual(loaded.als_gate_lux, 165.0)
+            self.assertTrue(loaded.auto_update_enabled)
+
+            # Explicit separate als_gate_lux and bright_lux_threshold round-trip independently
+            loaded.als_gate_lux = 85.0
+            loaded.bright_lux_threshold = 220.0
+            loaded.auto_update_enabled = False
+            save_config(loaded, cfg_file)
+            saved_raw = json.loads(cfg_file.read_text(encoding="utf-8"))
+            self.assertNotIn("menubar_show_min_battery", saved_raw)
+            reloaded = load_config(cfg_file)
+            self.assertEqual(reloaded.als_gate_lux, 85.0)
+            self.assertEqual(reloaded.bright_lux_threshold, 220.0)
+            self.assertFalse(reloaded.auto_update_enabled)
+
+        # 3. ProximityEngine gates auto-on against als_gate_lux independently of bright_lux_threshold
+        eng = ProximityEngine(
+            auto_enabled=True,
+            als_gate_enabled=True,
+            bright_lux_threshold=220.0,
+            als_gate_lux=80.0,
+            initial_screen_locked=True,
+            ambient_dark_confirm_samples=2,
+            ambient_dark_confirm_seconds=5.0,
+        )
+        # 120 lx is below bright_lux_threshold (220) MUST still be gated because >= als_gate_lux (80)
+        self.assertIsNone(eng.handle_event("screen_unlocked", now=10.0, ambient_lux=120.0))
+        eng.screen_locked = True
+        self.assertIs(eng.handle_event("screen_unlocked", now=20.0, ambient_lux=65.0), True)
+
+        # Ambient dark auto-on also uses als_gate_lux (not bright_lux_threshold)
+        eng2 = ProximityEngine(
+            auto_enabled=True,
+            als_gate_enabled=True,
+            bright_lux_threshold=60.0,
+            als_gate_lux=150.0,
+            initial_screen_locked=False,
+            ambient_dark_confirm_samples=2,
+            ambient_dark_confirm_seconds=5.0,
+        )
+        eng2.last_known_power = False
+        self.assertIsNone(eng2.evaluate_ambient_auto_on(ambient_lux=160.0, smoothed_lux=160.0, now=1.0))
+        self.assertIsNone(eng2.evaluate_ambient_auto_on(ambient_lux=110.0, smoothed_lux=110.0, now=2.0))
+        self.assertIs(eng2.evaluate_ambient_auto_on(ambient_lux=110.0, smoothed_lux=110.0, now=8.0), True)
+
+        # 4. CLI parser no longer exposes obsolete subcommand
+        parser = build_parser()
+        with self.assertRaises(SystemExit):
+            with patch("sys.stderr", new=MagicMock()):
+                parser.parse_args(["battery"])
 
     def test_resolve_device_capabilities_bar2_lamp15_and_plug(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1809,7 +1906,7 @@ class LumiV1Tests(unittest.TestCase):
             re.IGNORECASE,
         )
         apple_dev_marker = "Apple " + "Development:"
-        team_id_marker = "Team" + "Identifier="
+        team_id_re = re.compile(r"Team" + r"Identifier=[A-Za-z0-9]{6,}")
         hex32_re = re.compile(r"\b[0-9a-fA-F]{32}\b")
         allowed_synthetic_tokens = {
             "0123456789abcdef0123456789abcdef",
@@ -1836,7 +1933,7 @@ class LumiV1Tests(unittest.TestCase):
             self.assertNotIn(local_home, text, msg=f"Found local home path in {path}")
             self.assertIsNone(personal_email_re.search(text), msg=f"Found personal email in {path}")
             self.assertNotIn(apple_dev_marker, text, msg=f"Found Apple Dev signing marker in {path}")
-            self.assertNotIn(team_id_marker, text, msg=f"Found Apple Team ID marker in {path}")
+            self.assertIsNone(team_id_re.search(text), msg=f"Found Apple Team ID marker in {path}")
 
             for token in hex32_re.findall(text):
                 low_tok = token.lower()

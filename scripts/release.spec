@@ -78,11 +78,6 @@ if not bleunlock_license.is_file():
     raise FileNotFoundError(f"Missing required third-party license: {bleunlock_license}")
 license_files.append((str(bleunlock_license), "ThirdPartyLicenses/BLEUnlock"))
 
-wireless_notice = project / "ThirdPartyLicenses/WirelessProtocols/NOTICE.md"
-if not wireless_notice.is_file():
-    raise FileNotFoundError(f"Missing wireless protocol notice: {wireless_notice}")
-license_files.append((str(wireless_notice), "ThirdPartyLicenses/WirelessProtocols"))
-
 native_dylib = project / "lightbar_proximity/_native/liblumi_ble.dylib"
 if not native_dylib.is_file():
     raise FileNotFoundError(

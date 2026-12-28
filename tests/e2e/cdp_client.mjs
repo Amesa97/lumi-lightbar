@@ -328,7 +328,7 @@ export class CdpPage {
         if (st.display === "none" || st.visibility === "hidden") return { error: "hidden" };
         r = target.getBoundingClientRect();
       }
-      target.scrollIntoView({ block: "center", inline: "center" });
+      target.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       r = target.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) return { error: "zero_rect" };
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -349,7 +349,7 @@ export class CdpPage {
       if (target.disabled) return { error: "disabled" };
       const st = getComputedStyle(target);
       if (st.display === "none" || st.visibility === "hidden") return { error: "hidden" };
-      target.scrollIntoView({ block: "center", inline: "center" });
+      target.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const r = target.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) return { error: "zero_rect" };
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -435,10 +435,10 @@ export class CdpPage {
 
   async dragRangeToRatio(selector, ratio, { steps = 5 } = {}) {
     const clamped = Math.max(0.02, Math.min(0.98, ratio));
-    const rect = await this.evaluate(`(() => {
+      const rect = await this.evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) return null;
-      el.scrollIntoView({ block: "center", inline: "center" });
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const r = el.getBoundingClientRect();
       return { left: r.left, top: r.top, width: r.width, height: r.height };
     })()`);

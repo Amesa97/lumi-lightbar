@@ -9,30 +9,21 @@ trap 'rm -rf "$TMP_BUILD"' EXIT
 
 mkdir -p "$OUT_DIR"
 
-echo "==> Compiling native Lumi BLE & Wireless module (arm64, macOS 12.0+)..."
+echo "==> Compiling native Lumi BLE module (arm64, macOS 12.0+)..."
 clang -arch arm64 -mmacosx-version-min=12.0 -O2 -fPIC -Wno-deprecated-declarations \
   -c "$SRC_DIR/lowlevel.c" \
   -o "$TMP_BUILD/lowlevel.o"
-
-clang -arch arm64 -mmacosx-version-min=12.0 -O2 -fPIC -Wno-deprecated-declarations \
-  -c "$SRC_DIR/wireless_hid_usb.c" \
-  -o "$TMP_BUILD/wireless_hid_usb.o"
 
 swiftc -target arm64-apple-macosx12.0 -O \
   -emit-library \
   -module-name LumiBLE \
   -import-objc-header "$SRC_DIR/lowlevel.h" \
   "$TMP_BUILD/lowlevel.o" \
-  "$TMP_BUILD/wireless_hid_usb.o" \
   "$SRC_DIR/appleDeviceNames.swift" \
   "$SRC_DIR/LEDeviceInfo.swift" \
-  "$SRC_DIR/WirelessManager.swift" \
   "$SRC_DIR/LumiBLEBridge.swift" \
   -framework Cocoa \
   -framework CoreBluetooth \
-  -framework IOBluetooth \
-  -framework CoreAudio \
-  -framework GameController \
   -framework Accelerate \
   -framework IOKit \
   -framework Security \

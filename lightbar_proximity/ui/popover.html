@@ -9,10 +9,10 @@
 </head>
 <body>
   <div class="pop-root" id="popRoot">
-    <!-- 1. Header: Evolved Lumi Mark + Ambient Lux + Accessible More Menu -->
+    <!-- 1. Header: Clickable Lumi Brand + Clean Accessible More Menu -->
     <header class="pop-header">
-      <div class="pop-brand">
-        <svg class="lumi-halo-mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+      <div class="pop-brand" id="popBrandBtn" role="button" tabindex="0" data-no-busy="true" data-i18n-title="pop_open_lumi">
+        <svg class="lumi-halo-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
           <defs>
             <clipPath id="popBrandClip">
               <rect x="1" y="1" width="30" height="30" rx="7.6"/>
@@ -56,169 +56,116 @@
         <span class="pop-brand-title" data-i18n="app_name">Lumi</span>
       </div>
 
-      <div class="pop-header-right">
-        <div class="pop-lux-pill" id="popLuxPill">
-          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true">
-            <circle cx="8" cy="8" r="2.7"/>
-            <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/>
+      <div class="pop-more-wrap" id="popMoreWrap">
+        <button type="button" class="pop-icon-btn" id="popMoreBtn" data-no-busy="true" aria-haspopup="menu" aria-expanded="false" aria-label="更多操作" data-i18n-aria="pop_more_aria">
+          <svg viewBox="0 0 18 18" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <circle cx="3.8" cy="9" r="1.35"/>
+            <circle cx="9" cy="9" r="1.35"/>
+            <circle cx="14.2" cy="9" r="1.35"/>
           </svg>
-          <span id="popLuxVal">—</span>
-        </div>
+        </button>
 
-        <div class="pop-more-wrap" id="popMoreWrap">
-          <button type="button" class="pop-icon-btn" id="popMoreBtn" data-no-busy="true" aria-haspopup="menu" aria-expanded="false" aria-label="更多操作" data-i18n-aria="pop_more_aria">
-            <svg viewBox="0 0 18 18" width="16" height="16" fill="currentColor" aria-hidden="true">
-              <circle cx="4" cy="9" r="1.45"/>
-              <circle cx="9" cy="9" r="1.45"/>
-              <circle cx="14" cy="9" r="1.45"/>
-            </svg>
-          </button>
-
-          <div class="pop-menu" id="popMoreMenu" role="menu" hidden>
-            <button type="button" class="pop-menu-item" role="menuitem" id="moreDashBtn" data-no-busy="true" data-i18n="pop_open_lumi">打开完整面板</button>
-            <button type="button" class="pop-menu-item" role="menuitem" id="moreRulesBtn" data-no-busy="true" data-i18n="pop_more_rules">自动照明参数与规则…</button>
-            <button type="button" class="pop-menu-item" role="menuitem" id="moreBlePauseBtn" data-no-busy="true" hidden></button>
-            <button type="button" class="pop-menu-item" role="menuitem" id="moreBleRoleSwitchBtn" data-no-busy="true" hidden></button>
-            <div class="pop-menu-sep"></div>
-            <button type="button" class="pop-menu-item" role="menuitem" id="moreThemeBtn" data-no-busy="true"></button>
-            <button type="button" class="pop-menu-item" role="menuitem" id="moreLangBtn" data-no-busy="true" data-i18n="pop_more_lang">语言：中文 / EN</button>
-            <button type="button" class="pop-menu-item" role="menuitem" id="moreLogBtn" data-no-busy="true" data-i18n="action_open_log">查看日志</button>
-            <div class="pop-menu-sep"></div>
-            <button type="button" class="pop-menu-item danger" role="menuitem" id="moreQuitBtn" data-no-busy="true" data-i18n="action_quit">退出 Lumi</button>
-          </div>
+        <div class="pop-menu" id="popMoreMenu" role="menu" hidden>
+          <button type="button" class="pop-menu-item" role="menuitem" id="moreDashBtn" data-no-busy="true" data-i18n="pop_open_lumi">打开完整面板</button>
+          <button type="button" class="pop-menu-item" role="menuitem" id="moreRulesBtn" data-no-busy="true" data-i18n="pop_more_rules">自动照明参数与规则…</button>
+          <button type="button" class="pop-menu-item" role="menuitem" id="moreBleRoleSwitchBtn" data-no-busy="true" hidden></button>
+          <div class="pop-menu-sep"></div>
+          <button type="button" class="pop-menu-item" role="menuitem" id="moreThemeBtn" data-no-busy="true"></button>
+          <button type="button" class="pop-menu-item" role="menuitem" id="moreLangBtn" data-no-busy="true" data-i18n="pop_more_lang">语言：中文 / EN</button>
+          <button type="button" class="pop-menu-item" role="menuitem" id="moreLogBtn" data-no-busy="true" data-i18n="action_open_log">查看日志</button>
+          <div class="pop-menu-sep"></div>
+          <button type="button" class="pop-menu-item danger" role="menuitem" id="moreQuitBtn" data-no-busy="true" data-i18n="action_quit">退出 Lumi</button>
         </div>
       </div>
     </header>
 
-    <!-- 2. Independent Auto-Lighting Quick Pills (自动开关 / 环境调光 / 昼夜节律) -->
-    <section class="pop-auto-pills" aria-label="Auto Lighting" data-i18n-aria="pop_auto_pills_aria">
-      <button type="button" class="auto-pill-btn" id="popAutoPowerBtn" aria-pressed="false">
-        <span class="pill-dot" aria-hidden="true"></span>
-        <span data-i18n="pop_pill_power">自动开关</span>
-      </button>
-      <button type="button" class="auto-pill-btn" id="popAutoAmbientBtn" aria-pressed="false">
-        <span class="pill-dot" aria-hidden="true"></span>
-        <span data-i18n="pop_pill_ambient">环境调光</span>
-      </button>
-      <button type="button" class="auto-pill-btn" id="popAutoRhythmBtn" aria-pressed="false">
-        <span class="pill-dot" aria-hidden="true"></span>
-        <span data-i18n="pop_pill_rhythm">昼夜节律</span>
-      </button>
-    </section>
-
-    <!-- 3. Contextual Notice (Hidden when normal) -->
-    <div class="pop-banner" id="popBanner" hidden>
-      <div class="pop-banner-left">
-        <span class="pop-banner-dot" id="popBannerDot" aria-hidden="true"></span>
-        <span class="pop-banner-text" id="popBannerText"></span>
-      </div>
-      <button type="button" class="pop-banner-btn" id="popBannerBtn" data-no-busy="true"></button>
-    </div>
-
-    <!-- 4. Primary Light Card -->
-    <section class="pop-card" id="popLampCard">
-      <div class="pop-lamp-head">
-        <div class="pop-lamp-name" id="popLampName" data-i18n="primary_card_default">主灯具</div>
+    <!-- 2. Card 1 — 光感 (Solid Vivid Warm-Amber Gradient Card) -->
+    <section class="pop-blk pop-blk-glow" id="popLampCard">
+      <div class="pop-blk-head">
+        <button type="button" class="pop-blk-title-btn" id="popGlowOpenBtn" data-no-busy="true" data-i18n="module_glow">光感</button>
         <button type="button" class="pop-power-btn" id="popPowerBtn" aria-pressed="false">
-          <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
-            <path d="M9 2.8v5.5"/>
-            <path d="M5.4 4.8a5.6 5.6 0 1 0 7.2 0"/>
+          <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M9 2.6v5.4"/>
+            <path d="M5.2 4.9a5.5 5.5 0 1 0 7.6 0"/>
           </svg>
-          <span id="popPowerLabel" data-i18n="power_toggle_off">开灯</span>
+          <span id="popPowerLabel">已开</span>
         </button>
       </div>
 
+      <!-- Frosted Contextual Notice (Hidden when normal) -->
+      <div class="pop-banner" id="popBanner" hidden>
+        <span class="pop-banner-dot" id="popBannerDot" aria-hidden="true"></span>
+        <span class="pop-banner-text" id="popBannerText"></span>
+        <button type="button" class="pop-banner-btn" id="popBannerBtn" data-no-busy="true"></button>
+      </div>
+
+      <!-- Direct Sliders on Amber Gradient -->
       <div class="pop-sliders-wrap" id="popSlidersWrap">
         <div class="pop-slider-row" id="popBrightBlock">
-          <div class="pop-slider-top">
+          <div class="pop-slider-label">
             <span data-i18n="brightness">亮度</span>
-            <strong id="popBrightVal">—</strong>
+            <span id="popBrightVal">—</span>
           </div>
-          <input type="range" class="pop-slider slider-light" id="popBrightSlider" data-no-busy="true" min="1" max="100" value="65">
+          <input type="range" class="pop-slider" id="popBrightSlider" data-no-busy="true" min="1" max="100" value="65">
         </div>
 
         <div class="pop-slider-row" id="popCtBlock">
-          <div class="pop-slider-top">
+          <div class="pop-slider-label">
             <span data-i18n="color_temp">色温</span>
-            <strong id="popCtVal">—</strong>
+            <span id="popCtVal">—</span>
           </div>
-          <input type="range" class="pop-slider slider-ct" id="popCtSlider" data-no-busy="true" min="2700" max="6500" step="50" value="4200">
-          <div class="pop-slider-scale">
-            <span id="popCtMin">暖 2700K</span>
-            <span id="popCtMax">冷 6500K</span>
-          </div>
-        </div>
-
-        <div class="pop-scene-row" id="popSceneRow">
-          <button type="button" class="pop-scene-btn" id="popSceneDaily" data-scene="daily" data-i18n="scene_daily">日常</button>
-          <button type="button" class="pop-scene-btn" id="popSceneWork" data-scene="work" data-i18n="scene_work">工作光</button>
-          <button type="button" class="pop-scene-btn" id="popSceneRest" data-scene="rest" data-i18n="scene_rest">放松</button>
+          <input type="range" class="pop-slider" id="popCtSlider" data-no-busy="true" min="2700" max="6500" step="50" value="4200">
         </div>
       </div>
 
-      <div class="pop-lamp-foot">
-        <span class="pop-status-note" id="popLampNote">—</span>
-        <div class="pop-group-btns">
-          <button type="button" class="pop-link-btn" id="popSyncStateBtn" hidden data-i18n="sync_now">同步状态</button>
-          <button type="button" class="pop-link-btn" id="popRestoreBtn" hidden data-i18n="restore_auto_btn">恢复自动</button>
-        </div>
+      <!-- Quick Pills Row -->
+      <div class="pop-pills" role="group" aria-label="自动照明快捷开关" data-i18n-aria="pop_auto_pills_aria">
+        <button type="button" class="pop-pill" id="popAutoPowerBtn" aria-pressed="false" data-i18n="pop_pill_power">自动开关</button>
+        <button type="button" class="pop-pill" id="popAutoAmbientBtn" aria-pressed="false" data-i18n="pop_pill_ambient">随环境光</button>
+        <button type="button" class="pop-pill" id="popAutoRhythmBtn" aria-pressed="false" data-i18n="pop_pill_rhythm">昼夜节律</button>
+        <button type="button" class="pop-pill" id="popFocusPillBtn" aria-pressed="false">
+          <span id="popFocusLabel">专注 25m</span>
+          <span class="pop-focus-clock" id="popFocusClock" hidden>25:00</span>
+        </button>
+        <button type="button" class="pop-pill pop-pill-sub" id="popFocusStopBtn" hidden data-i18n="pop_focus_stop">结束</button>
+        <button type="button" class="pop-pill pop-pill-sub" id="popRestoreBtn" hidden data-i18n="restore_auto_btn">恢复自动</button>
       </div>
 
-      <div class="pop-groups-stack" id="popGroupBar" hidden></div>
-    </section>
-
-    <!-- 4b. Native Wireless Audio & Peripheral Battery Card (Auto-hidden when empty) -->
-    <section class="pop-card pop-wireless-card" id="popWirelessCard" hidden>
-      <div class="pop-wireless-head">
-        <span class="pop-focus-title" data-i18n="pop_wireless_title">无线与电量</span>
-        <div class="pop-group-btns">
-          <button type="button" class="pop-link-btn" id="popWirelessRefreshBtn" data-no-busy="true" data-i18n="pop_wireless_refresh">刷新</button>
-          <button type="button" class="pop-link-btn" id="popWirelessMoreBtn" data-no-busy="true" data-i18n="pop_wireless_manage">详情 ›</button>
-        </div>
-      </div>
-      <div class="pop-wireless-list" id="popWirelessList"></div>
-    </section>
-
-    <!-- 5. Focus Timer (and Active Eye-Rest Strip when resting) -->
-    <section class="pop-card pop-focus-card" id="popFocusCard">
-      <div class="pop-focus-row">
-        <div class="pop-focus-copy">
-          <div class="pop-focus-title-line">
-            <span class="pop-focus-title" data-i18n="pop_focus_timer">专注计时</span>
-            <span class="pop-focus-clock" id="popFocusClock" hidden>25:00</span>
-          </div>
-          <div class="pop-focus-sub" id="popFocusSub">—</div>
-        </div>
-
-        <div class="pop-focus-actions">
-          <div class="pop-dur-chips" id="popFocusDurChips">
-            <button type="button" class="pop-mini-btn active" data-fmin="25">25m</button>
-            <button type="button" class="pop-mini-btn" data-fmin="45">45m</button>
-            <button type="button" class="pop-mini-btn" id="popFocusCustomChip" data-fmin="60" hidden>60m</button>
-          </div>
-          <button type="button" class="pop-start-btn" id="popFocusStartBtn" data-i18n="pop_start">开始</button>
-          <button type="button" class="pop-mini-btn" id="popFocusPauseBtn" hidden data-i18n="pop_focus_pause">暂停</button>
-          <button type="button" class="pop-start-btn" id="popFocusResumeBtn" hidden data-i18n="pop_focus_resume">继续</button>
-          <button type="button" class="pop-mini-btn" id="popFocusStopBtn" hidden data-i18n="pop_focus_stop">结束</button>
-        </div>
-      </div>
-
+      <!-- Active Eye-Break Strip (Hidden unless resting) -->
       <div class="pop-break-strip" id="popBreakStrip" hidden>
         <span class="pop-break-text" id="popBreakText"></span>
-        <div class="pop-group-btns">
-          <button type="button" class="pop-mini-btn" id="popBreakSnoozeBtn" data-i18n="pop_break_snooze">推迟 5m</button>
-          <button type="button" class="pop-mini-btn" id="popBreakSkipBtn" data-i18n="pop_break_skip">跳过</button>
+        <div class="pop-break-btns">
+          <button type="button" class="pop-pill pop-pill-sub" id="popBreakSnoozeBtn" data-i18n="pop_break_snooze">推迟 5m</button>
+          <button type="button" class="pop-pill pop-pill-sub" id="popBreakSkipBtn" data-i18n="pop_break_skip">跳过</button>
         </div>
       </div>
     </section>
 
-    <!-- 6. Footer: Open Full Lumi Window -->
-    <footer class="pop-footer">
-      <button type="button" class="pop-open-btn" id="footDashBtn" data-no-busy="true">
-        <span data-i18n="pop_open_lumi">打开完整面板</span>
-        <span class="open-arrow" aria-hidden="true">→</span>
-      </button>
-    </footer>
+    <!-- 3. Card 2 — 随身 (Solid Vivid Cool-Indigo Gradient Card) -->
+    <section class="pop-blk pop-blk-guard" id="popGuardCard">
+      <div class="pop-blk-head">
+        <button type="button" class="pop-blk-title-btn" id="popGuardOpenBtn" data-no-busy="true" data-i18n="module_guard">随身</button>
+        <div class="pop-guard-status-wrap" id="popGuardStatusWrap">
+          <span class="pop-status-dot" id="popGuardStatusDot" aria-hidden="true"></span>
+          <span class="pop-guard-status" id="popGuardStatusPill" data-i18n="pop_guard_unpaired">未绑定</span>
+        </div>
+      </div>
+
+      <div class="pop-guard-sub" id="popGuardSub">—</div>
+
+      <div class="pop-pills" role="group" aria-label="随身锁屏状态" data-i18n-aria="ble_state_aria">
+        <button type="button" class="pop-pill" id="popBleUnlockBtn" aria-pressed="false" data-i18n="pop_ble_unlock">靠近解锁</button>
+        <button type="button" class="pop-pill" id="popBleLockBtn" aria-pressed="false" data-i18n="pop_ble_lock">离开锁屏</button>
+        <button type="button" class="pop-pill" id="popBlePauseBtn" aria-pressed="false">暂停</button>
+        <button type="button" class="pop-pill pop-pill-sub" id="popBleLockNowBtn" data-i18n="pop_ble_lock_now">锁屏</button>
+      </div>
+    </section>
+
+    <!-- 4. Card 3 — Bottom Auto-Update Card (Shown when ready, available, or downloading) -->
+    <div class="pop-update-bar" id="popUpdateBar" hidden>
+      <span class="pop-update-text" id="popUpdateText"></span>
+      <button type="button" class="pop-update-btn" id="popUpdateBtn"></button>
+    </div>
 
     <div class="pop-toast" id="popToast" role="status" aria-live="polite"></div>
   </div>

@@ -548,8 +548,12 @@ class BLEIntegrationTests(unittest.TestCase):
         for p in ui_dir.glob("*"):
             if p.suffix in (".html", ".js", ".css"):
                 content = p.read_text(encoding="utf-8")
-                # 排除 camelCase 控件 ID bleUnlockRssiRange / bleUnlockRssiLabel 后不应出现任何 BLEUnlock 字样
-                scrubbed = re.sub(r"bleUnlockRssi(Range|Label)", "", content)
+                # 排除 camelCase 控件 ID（如 bleUnlockRssiRange / bleUnlockModeSeg / popBleUnlockBtn）后不应出现任何 BLEUnlock 字样
+                scrubbed = re.sub(
+                    r"(?:bleUnlock(?:RssiRange|RssiLabel|ModeRow|ModeSeg)|popBleUnlockBtn)",
+                    "",
+                    content,
+                )
                 self.assertIsNone(
                     re.search(r"bleunlock", scrubbed, re.IGNORECASE),
                     f"Found BLEUnlock reference in {p.name}",
@@ -1301,11 +1305,10 @@ class BLEIntegrationTests(unittest.TestCase):
             display_controller=MagicMock(),
             wellness=MagicMock(),
             initial_clamshell=False,
-            initial_wireless_poll_ts=10**9,
         )
         stub_ble = _StubBLE()
         state["ble_manager"] = stub_ble
-        state["system_asleep"] = True  # skip unrelated LAN/wireless polling
+        state["system_asleep"] = True  # skip unrelated LAN polling
         rt = DaemonRuntime(state, env=env)
         rt.step_wellness = MagicMock(return_value=False)  # type: ignore[method-assign]
         rt.maybe_poll_ambient_brightness = MagicMock()  # type: ignore[method-assign]

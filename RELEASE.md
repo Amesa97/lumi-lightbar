@@ -1,3 +1,7 @@
+# Lumi 2.0.0
+
+Major architecture & UI release introducing the **`光感 (Light)` / `随身 (Presence)` dual-module Desktop Console** (interactive split home screen with color-flood & curtain transitions, inline Auto Lighting Rules & lamp/display dimming curves without a slide-over drawer, and separated `Devices & Actions` vs `Signal & Advanced` views), a **vivid two-card Menu Bar Popover** (warm-amber `光感` + cool-indigo `随身` gradient cards with single-row quick pills, Focus timer & inline update bar), **decoupled ambient lux thresholds** (`als_gate_lux` for skip-auto-on / seated dim auto-on vs `bright_lux_threshold` for the dimming curve floor, migrated automatically from v1.x), and a **built-in signed GitHub Releases auto-updater** (`updater.py` / `UpdateManager` with background DMG staging, SHA-256 & code-signature / Team ID verification, and one-click Install & Relaunch with rollback), while removing the redundant wireless peripheral battery hub (`WirelessManager` / `wireless_hid_usb` / `lumi battery`) and isolating payload redaction in `lightbar_proximity/privacy.py`. See [CHANGELOG.md](CHANGELOG.md).
+
 # Lumi 1.7.0
 
 Adds **Periodic Lock Check While Away / Away Lock Guard** (`ble_away_lock_guard_enabled`, `ble_away_lock_guard_interval_minutes`: `5m` / `10m` / `15m` / `30m`, paused during active remote sessions), **Dual-Device Failover & Apple Watch Charging Departure Lock** (`scheduleContinuityVerifyBurst`, `triggerBackupDepartureLockIfWatchCharging`, primary-loss failover with activity check and notification), **Automatic LAN Member IP Rediscovery & Persistence** (`_rediscover_member_ip`, `_persist_member_local_ip`), and **Single-Source-of-Truth Config Validation & Logging** (`CONFIG_INT_BOUNDS`, `CONFIG_FLOAT_BOUNDS`, `SIMPLE_BOOL_CONFIG_KEYS`), backed by expanded BLE/display/quality regression tests. See [CHANGELOG.md](CHANGELOG.md).
@@ -52,7 +56,7 @@ Refined **5-tab Desktop Console (`桌面 · 专注 · 感应 · 设备 · 设置
 
 # Lumi 1.3.0
 
-Native **Wireless & Battery Hub (`无线与电量`)** integrated directly into Lumi's single zero-Dock menu-bar daemon (`liblumi_ble.dylib` + `wireless.py`): independent **AirPods / Beats Left · Right · Case** battery with lid-close case caching, **1-click CoreAudio Mac output switching**, and a **non-activating top-right HUD banner**; **zero-TCC user-space 2.4G & wired battery engine** supporting **Logitech HID++ 2.0** (`0xFF00` vendor channel: `0x1004` Unified Battery, `0x1000` Battery Status, `0x1001` GPW Li-Po voltage curve), **Razer 90-byte USB Endpoint 0 Control Transfers** (`0x07:0x80` / `0x07:0x84`), **BLE GATT `0x180F`**, **`GameController`**, and standard USB HID Power (`0x84/0x85`) without ever triggering macOS Input Monitoring prompts or fuzzing closed 2.4G dongles; plus single-cycle low-battery notifications, `AirBuddy` coexistence banner, `lumi battery [status|refresh]` CLI, and strict SHA-256 hardware-ID anonymization. See [CHANGELOG.md](CHANGELOG.md) and [ThirdPartyLicenses/WirelessProtocols/NOTICE.md](ThirdPartyLicenses/WirelessProtocols/NOTICE.md).
+Native **Wireless & Battery Hub (`无线与电量`)** integrated directly into Lumi's single zero-Dock menu-bar daemon (`liblumi_ble.dylib` + `wireless.py`): independent **AirPods / Beats Left · Right · Case** battery with lid-close case caching, **1-click CoreAudio Mac output switching**, and a **non-activating top-right HUD banner**; **zero-TCC user-space 2.4G & wired battery engine** supporting **Logitech HID++ 2.0** (`0xFF00` vendor channel: `0x1004` Unified Battery, `0x1000` Battery Status, `0x1001` GPW Li-Po voltage curve), **Razer 90-byte USB Endpoint 0 Control Transfers** (`0x07:0x80` / `0x07:0x84`), **BLE GATT `0x180F`**, **`GameController`**, and standard USB HID Power (`0x84/0x85`) without ever triggering macOS Input Monitoring prompts or fuzzing closed 2.4G dongles; plus single-cycle low-battery notifications, `AirBuddy` coexistence banner, `lumi battery [status|refresh]` CLI, and strict SHA-256 hardware-ID anonymization. See [CHANGELOG.md](CHANGELOG.md) and `ThirdPartyLicenses/WirelessProtocols/NOTICE.md` (removed in v2.0.0).
 
 # Lumi 1.2.0
 
@@ -68,8 +72,8 @@ Standalone native Bluetooth proximity & Mac lock/unlock (`Proximity & Unlock` / 
 
 ## Quick Setup for Proximity & Unlock
 
-1. Install and launch **`Lumi.app` (`1.7.0`)**.
-2. Open Lumi Console → **感应 (`Proximity`)**:
+1. Install and launch **`Lumi.app` (`2.0.0`)**.
+2. Open Lumi Console → **随身 (`Presence`) → 设备与动作 (`Devices & Actions`)**:
    - Choose your iPhone, Apple Watch, or BLE device directly from the **Select Bluetooth Unlock Device (`选择用于解锁的蓝牙设备`)** dropdown menu (nearby devices are scanned automatically and sorted strongest-signal first).
    - Enable any combination of **Wake Display on Proximity**, **Auto-Unlock Mac When Nearby**, **Auto-Lock Mac When Away**, and **Sync Desk Lighting on Arrival & Leave**.
    - For automatic password unlock: save your login password to macOS Keychain via **Set Password… (`设置密码…`)** and grant **Accessibility** permission to `Lumi.app`.
@@ -119,7 +123,7 @@ python3.11 -m venv .build-venv
 LIGHTBAR_TARGET_ARCH=arm64 LIGHTBAR_BUILD_PYTHON="$PWD/.build-venv/bin/python" bash scripts/package_release.sh
 ```
 
-Output artifact is written to `dist/Lumi-1.7.0-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
+Output artifact is written to `dist/Lumi-2.0.0-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
 
 ### macOS Gatekeeper Note (Unnotarized Community Builds) / 首次打开与 Gatekeeper 说明
 
@@ -136,5 +140,4 @@ Or go to **System Settings → Privacy & Security** (**系统设置 → 隐私�
 - Lumi imports and bundles `mijiaAPI==5.0.0`, which is licensed under `GPL-3.0-or-later`. Accordingly, Lumi as a whole is distributed under `GPL-3.0-or-later` (`LICENSE`).
 - Full third-party attributions, modified file lists, and dependency notices are documented in [NOTICE](NOTICE) and bundled inside `Lumi.app/Contents/Resources/ThirdPartyLicenses/`.
 - Lumi's built-in Bluetooth proximity module (`native/lumi_ble/`) adapts portions of [`BLEUnlock` v1.12.2](https://github.com/ts1/BLEUnlock) (`Copyright (c) 2019-2022 Takeshi Sone`), licensed under the **MIT License**, bundled at `ThirdPartyLicenses/BLEUnlock/LICENSE` (and inside `Lumi.app/Contents/Resources/ThirdPartyLicenses/BLEUnlock/LICENSE`).
-- Clean-room wireless peripheral battery protocol references (`Solaar` `GPL-2.0-or-later`, `libratbag` `MIT`, `OpenRazer` `GPL-2.0-or-later`) are documented in [ThirdPartyLicenses/WirelessProtocols/NOTICE.md](ThirdPartyLicenses/WirelessProtocols/NOTICE.md).
 - Standalone `Lumi.app` builds also bundle license notices for `PyObjC` (`pyobjc-core`, `pyobjc-framework-Cocoa`, and optional `pyobjc-framework-ServiceManagement`, `MIT`) and all bundled Python runtime/packaging dependencies (`pycryptodome`, `Pillow`, `qrcode`, `requests`, `certifi`, `charset-normalizer`, `idna`, `urllib3`, `tzlocal`, `PyInstaller`, `Python`).

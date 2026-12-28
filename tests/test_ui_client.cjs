@@ -145,14 +145,20 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     'tab-lighting',
     'tab-rhythm',
     'tab-proximity',
+    'tab-proximityAdv',
     'tab-devices',
     'tab-settings',
+    'moduleSplash',
+    'moduleSeg',
+    'footVerBtn',
+    'footUpdateBadge',
     'autoEnabledSwitch',
     'autoDimSwitch',
     'homeRhythmSwitch',
     'openAutoDrawerBtn',
-    'autoRulesDrawer',
-    'closeAutoDrawerBtn',
+    'autoRulesSection',
+    'curveSection',
+    'bleStateSeg',
     'sceneDailyBtn',
     'sceneWorkBtn',
     'sceneRestBtn',
@@ -180,6 +186,78 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     'mijiaSection',
     'mijiaLogoutBtn',
     'displaySection',
+    'aboutCard',
+    'aboutVersionTag',
+    'updateStatusTitle',
+    'updateStatusSub',
+    'updateProgressWrap',
+    'updateProgressFill',
+    'updateNotesBox',
+    'updateActionBtn',
+    'autoUpdateSwitch',
+  ]) {
+    assert.match(indexHtml, new RegExp(`id="${id}"`), `index.html missing #${id}`);
+  }
+
+  for (const id of [
+    'popRoot',
+    'popBrandBtn',
+    'popMoreWrap',
+    'popMoreBtn',
+    'popMoreMenu',
+    'moreDashBtn',
+    'moreRulesBtn',
+    'moreBleRoleSwitchBtn',
+    'moreThemeBtn',
+    'moreLangBtn',
+    'moreLogBtn',
+    'moreQuitBtn',
+    'popLampCard',
+    'popGlowOpenBtn',
+    'popPowerBtn',
+    'popPowerLabel',
+    'popBanner',
+    'popBannerText',
+    'popBannerBtn',
+    'popSlidersWrap',
+    'popBrightBlock',
+    'popBrightVal',
+    'popBrightSlider',
+    'popCtBlock',
+    'popCtVal',
+    'popCtSlider',
+    'popAutoPowerBtn',
+    'popAutoAmbientBtn',
+    'popAutoRhythmBtn',
+    'popFocusPillBtn',
+    'popFocusLabel',
+    'popFocusClock',
+    'popFocusStopBtn',
+    'popRestoreBtn',
+    'popBreakStrip',
+    'popBreakText',
+    'popBreakSnoozeBtn',
+    'popBreakSkipBtn',
+    'popGuardCard',
+    'popGuardOpenBtn',
+    'popGuardStatusWrap',
+    'popGuardStatusDot',
+    'popGuardStatusPill',
+    'popGuardSub',
+    'popBleUnlockBtn',
+    'popBleLockBtn',
+    'popBlePauseBtn',
+    'popBleLockNowBtn',
+    'popUpdateBar',
+    'popUpdateText',
+    'popUpdateBtn',
+    'popToast',
+  ]) {
+    assert.match(popoverHtml, new RegExp(`id="${id}"`), `popover.html missing #${id}`);
+  }
+
+  // v2.0 wireless battery UI completely removed across HTML, JS, CSS & i18n
+  for (const removedId of [
     'wirelessSection',
     'wirelessActiveList',
     'wirelessPairedList',
@@ -190,34 +268,40 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     'wirelessLowBattSwitch',
     'wirelessThreshChips',
   ]) {
-    assert.match(indexHtml, new RegExp(`id="${id}"`), `index.html missing #${id}`);
+    assert.doesNotMatch(indexHtml, new RegExp(`id="${removedId}"`), `index.html must not contain #${removedId}`);
   }
-
-  for (const id of [
-    'popMoreBtn',
-    'popMoreMenu',
-    'popAutoPowerBtn',
-    'popAutoAmbientBtn',
-    'popAutoRhythmBtn',
-    'popLampCard',
-    'popPowerBtn',
-    'popSceneDaily',
-    'popSceneWork',
-    'popSceneRest',
-    'popRestoreBtn',
+  assert.doesNotMatch(indexHtml, /data-scroll-target="wirelessSection"/, 'index.html must not contain wireless scroll chip');
+  for (const removedPopId of [
     'popWirelessCard',
     'popWirelessList',
     'popWirelessRefreshBtn',
     'popWirelessMoreBtn',
+    'moreBlePauseBtn',
+    'popGlowBlock',
+    'popLuxPill',
+    'popSceneRow',
+    'popSceneDaily',
+    'popGroupBar',
     'popFocusCard',
-    'popFocusStartBtn',
+    'popFocusDurChips',
+    'popBleStateSeg',
     'footDashBtn',
   ]) {
-    assert.match(popoverHtml, new RegExp(`id="${id}"`), `popover.html missing #${id}`);
+    assert.doesNotMatch(popoverHtml, new RegExp(`id="${removedPopId}"`), `popover.html must not contain #${removedPopId}`);
+  }
+  for (const rel of ['index.html', 'popover.html', 'app.js', 'popover.js', 'client.js', 'i18n.js', 'styles.css', 'popover.css']) {
+    const src = fs.readFileSync(path.join(uiDir, rel), 'utf8');
+    assert.doesNotMatch(src, /wireless_|pop_wireless_|menubar_show_min_battery|pop-w-row/, `${rel} must not contain leftover wireless identifiers`);
   }
 
-  // Popover must not include Lock Now
-  assert.doesNotMatch(popoverHtml, /prox_lock_now|bleLockNowBtn/);
+  // Popover brand & module open buttons must carry data-no-busy="true"
+  for (const id of ['popBrandBtn', 'popGlowOpenBtn', 'popGuardOpenBtn']) {
+    assert.match(
+      popoverHtml,
+      new RegExp(`id="${id}"[^>]*data-no-busy="true"`),
+      `popover.html #${id} must carry data-no-busy="true"`,
+    );
+  }
 
   // Forbidden legacy copy must never appear in UI sources
   const forbiddenPhrases = [
@@ -236,13 +320,13 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     assert.doesNotMatch(content, /airbuddy/i, `${rel} must not contain external AirBuddy references`);
   }
 
-  // v1.4.1 scrollable Popover + sticky/top console entry + multi-group composer hooks
+  // v2.0 scrollable two-gradient-card Popover (no legacy sticky footer) + Dashboard multi-group composer hooks
   const popCss = fs.readFileSync(path.join(uiDir, 'popover.css'), 'utf8');
   assert.match(popCss, /overflow-y:\s*auto/);
-  assert.match(popCss, /position:\s*sticky/);
-  for (const id of ['moreDashBtn', 'footDashBtn', 'popSyncStateBtn', 'popGroupBar']) {
-    assert.match(popoverHtml, new RegExp(`id="${id}"`), `popover.html missing #${id}`);
-  }
+  assert.match(popCss, /linear-gradient\(135deg,\s*#F7B547\s+0%,\s*#D9781A\s+100%\)/i);
+  assert.match(popCss, /linear-gradient\(135deg,\s*#5B8CFF\s+0%,\s*#3A55D4\s+100%\)/i);
+  assert.doesNotMatch(popCss, /\.pop-footer\b/, 'popover.css must not include legacy sticky footer');
+  assert.match(popoverHtml, /id="moreDashBtn"/, 'popover.html missing #moreDashBtn');
   for (const id of ['lampSyncStateBtn', 'lightGroupsSection', 'newLightGroupBtn', 'groupComposerBox', 'groupComposerDevices', 'lightGroupsList']) {
     assert.match(indexHtml, new RegExp(`id="${id}"`), `index.html missing #${id}`);
   }
@@ -290,7 +374,12 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
   assert.ok(settingsBtn && /<circle cx="7\.5" cy="5\.5"/.test(settingsBtn[0]), 'index.html #navBtnSettings must use sliders icon');
 
   for (const [cssName, css] of [['styles.css', appCss], ['popover.css', popCss]]) {
-    assert.doesNotMatch(css, /font-size:\s*(10\.5|10\.8|11\.2|11\.5|11\.6|11\.8)px/, `${cssName} contains sub-12px font regression`);
+    assert.doesNotMatch(css, /font-size:\s*([0-9]|1[01])(?:\.[0-9]+)?px/, `${cssName} contains sub-12px font regression`);
+  }
+
+  for (const jsName of ['app.js', 'popover.js']) {
+    const jsSrc = fs.readFileSync(path.join(uiDir, jsName), 'utf8');
+    assert.doesNotMatch(jsSrc, /document\.querySelector\s*\(/, `${jsName} must never call document.querySelector(...)`);
   }
 
   const i18nSrc = fs.readFileSync(path.join(uiDir, 'i18n.js'), 'utf8');
@@ -301,8 +390,11 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
   assert.equal(i18nCtx.LumiI18n.modeLabel('en', 2, 'Warmth'), 'Warm');
 
   const popJs = fs.readFileSync(path.join(uiDir, 'popover.js'), 'utf8');
-  assert.match(popJs, /pop-group-sync-chip/, 'popover.js must render compact group sync chip');
-  assert.match(popJs, /wireless_state_connected/, 'popover.js must fall back to connected status pill when battery is absent');
+  assert.match(popJs, /updateSliderFill/, 'popover.js must drive slider --pct track fill');
+  assert.match(popJs, /popFocusPillBtn/, 'popover.js must wire #popFocusPillBtn');
+  assert.match(popJs, /popBlePauseBtn/, 'popover.js must wire 3-state #popBlePauseBtn');
+  assert.match(appCss, /\.seg-btn[\s\S]*?white-space:\s*nowrap/, 'styles.css .seg-btn must prevent vertical character wrapping');
+  assert.match(popCss, /\.pop-pill[\s\S]*?white-space:\s*nowrap/, 'popover.css .pop-pill must prevent wrapping');
 
   const appJs = fs.readFileSync(path.join(uiDir, 'app.js'), 'utf8');
   assert.match(appJs, /isPrimary && s\.device_online != null \? s\.device_online === true : dev\.online/, 'app.js must derive primary device online state from live s.device_online');
@@ -408,7 +500,7 @@ test('i18n.js has zero dead keys, full JS t() coverage, data-i18n-aria parity, a
     }
   }
 
-  const dynamicPrefixes = ['mode_', 'cat_', 'wireless_tag_', 'rhythm_phase_', 'wireless_age_'];
+  const dynamicPrefixes = ['mode_', 'cat_', 'rhythm_phase_'];
   const dynamicExact = new Set(['tag_mesh', 'scene_daily', 'scene_work', 'scene_rest']);
   const deadKeys = Object.keys(dict.zh).filter(
     k => !referenced.has(k) && !dynamicExact.has(k) && !dynamicPrefixes.some(p => k.startsWith(p)),
@@ -449,7 +541,7 @@ function createDomTestHarness(htmlRel, jsRel, fetchHandler) {
       this.parentNode = null;
       this.listeners = {};
       this.classList = new MockClassList(this);
-      this.style = {};
+      this.style = { setProperty(k, v) { this[k] = String(v); } };
       this.hidden = false;
       this.disabled = false;
       this.checked = false;
@@ -701,12 +793,13 @@ function createDomTestHarness(htmlRel, jsRel, fetchHandler) {
     }
   }
 
-  return { win, doc, timers, flushMicrotasks, flushAllTimers };
+  return { win, doc, timers, intervals, flushMicrotasks, flushAllTimers };
 }
 
 function makeBaseState(overrides = {}) {
   return Object.assign({
     ok: true,
+    version: '2.0.0',
     language: 'zh',
     resolved_language: 'zh',
     ui_theme: 'light',
@@ -726,6 +819,7 @@ function makeBaseState(overrides = {}) {
     auto_enabled: true,
     auto_brightness_enabled: true,
     als_gate_enabled: true,
+    als_gate_lux: 100,
     bright_lux_threshold: 100,
     min_brightness: 20,
     max_brightness: 95,
@@ -740,11 +834,26 @@ function makeBaseState(overrides = {}) {
     open_at_login: false,
     open_at_login_supported: true,
     open_at_login_requires_approval: false,
+    auto_update_enabled: true,
+    update: {
+      state: 'idle',
+      current_version: '2.0.0',
+      latest_version: null,
+      release_notes: '',
+      release_url: null,
+      published_at: null,
+      progress: 0,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      error: null,
+      error_code: null,
+      checked_at: null,
+      can_install: false,
+    },
     focus: { state: 'idle', default_minutes: 25, today_rounds: 1, today_focus_minutes: 25 },
     break_reminder: { enabled: true, phase: 'running', accumulated_seconds: 300, due_in_seconds: 900 },
     rhythm: { enabled: true, phase: 'afternoon', target_ct: 4600, brightness_cap: 100, curve: [{ minute: 0, ct: 2800 }, { minute: 1440, ct: 2800 }] },
     ble: { enabled: true, paused: false, discovered_devices: [] },
-    wireless: { available: true, devices: [], popover_devices: [] },
     light_groups: [],
     group_devices: [],
   }, overrides);
@@ -833,21 +942,13 @@ test('app.js sliders prevent dragging leaks, separate dispBright keys, redraw SV
   await h.flushMicrotasks();
 });
 
-test('app.js focus custom input, conditional chips, legacy group fallback, wireless age/disconnect & openAtLogin work', async () => {
+test('app.js focus custom input, conditional chips, legacy group fallback & openAtLogin work', async () => {
   let stateObj = makeBaseState({
     focus_light_enabled: false,
     focus_auto_rest: false,
     focus: { state: 'idle', default_minutes: 50, today_rounds: 0, today_focus_minutes: 0 },
     group_devices: [{ did: '2', name: 'Desk Lamp', enabled: true }],
     group_sync_enabled: true,
-    wireless: {
-      available: true,
-      devices: [
-        { id: 'wdev_1', name: 'MX Master', transport: '2.4g', state: 'asleep_cached', age_seconds: 120, battery: 50 },
-        { id: 'wdev_2', name: 'AirPods Pro', transport: 'bt', state: 'connected', audio_routable: true, is_default_output: true, audio_connected: true, left_battery: 80, right_battery: 80 },
-      ],
-      popover_devices: [],
-    },
   });
   const requests = [];
   const h = createDomTestHarness('index.html', 'app.js', async (url, opts = {}) => {
@@ -896,16 +997,6 @@ test('app.js focus custom input, conditional chips, legacy group fallback, wirel
   await h.flushMicrotasks();
   assert.ok(requests.some(r => r.url === '/api/action' && r.body.action === 'control_light_group' && r.body.group_id === 'grp_default'));
 
-  // asleep_cached renders formatted age ("2分钟前"), not literal "{age}"
-  const wSubs = h.doc.querySelectorAll('#wirelessActiveList .w-sub').map(el => el.textContent);
-  assert.ok(wSubs.some(txt => txt.includes('2分钟前') && !txt.includes('{age}')));
-
-  // Wireless disconnect shows disconnected toast
-  const discBtn = h.doc.querySelectorAll('#wirelessActiveList .chip-btn')[0];
-  discBtn.dispatchEvent({ type: 'click' });
-  await h.flushMicrotasks();
-  assert.match(h.doc.getElementById('toast').textContent, /已断开音频：AirPods Pro/);
-
   // Open at Login switch triggers toggle_login_item
   const loginSw = h.doc.getElementById('openAtLoginSwitch');
   loginSw.checked = true;
@@ -915,18 +1006,12 @@ test('app.js focus custom input, conditional chips, legacy group fallback, wirel
   assert.match(h.doc.getElementById('toast').textContent, /已开启登录时自动启动/);
 });
 
-test('popover.js focus sync reset, retry .finally(), disconnect toast & menu arrow keys work', async () => {
+test('popover.js brand dashboard entry, focus pill lifecycle, retry .finally() & menu arrow keys work', async () => {
   let stateObj = makeBaseState({
     device_online: false,
-    wireless: {
-      available: true,
-      devices: [],
-      popover_devices: [
-        { id: 'wdev_2', name: 'AirPods Pro', transport: 'bt', state: 'connected', audio_routable: true, is_default_output: true, audio_connected: true, left_battery: 80, right_battery: 80 },
-      ],
-    },
   });
   let failStateGet = false;
+  const actions = [];
   const h = createDomTestHarness('popover.html', 'popover.js', async (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : null;
     if (url === '/api/state') {
@@ -937,9 +1022,22 @@ test('popover.js focus sync reset, retry .finally(), disconnect toast & menu arr
       Object.assign(stateObj, body);
       if (body.focus_default_minutes != null) stateObj.focus.default_minutes = body.focus_default_minutes;
     }
-    if (url === '/api/action' && body && body.action === 'lan_scan') {
-      failStateGet = true;
-      return response({ ok: true, online: false, found: false, state: stateObj });
+    if (url === '/api/action' && body) {
+      actions.push(body);
+      if (body.action === 'lan_scan') {
+        failStateGet = true;
+        return response({ ok: true, online: false, found: false, state: stateObj });
+      }
+      if (body.action === 'focus_start') {
+        stateObj.focus.state = 'running';
+        stateObj.focus.remaining_seconds = (body.minutes || 25) * 60;
+      } else if (body.action === 'focus_pause') {
+        stateObj.focus.state = 'paused_manual';
+      } else if (body.action === 'focus_resume') {
+        stateObj.focus.state = 'running';
+      } else if (body.action === 'focus_stop') {
+        stateObj.focus.state = 'idle';
+      }
     }
     return response({ ok: true, state: stateObj });
   });
@@ -953,23 +1051,56 @@ test('popover.js focus sync reset, retry .finally(), disconnect toast & menu arr
   assert.equal(banBtn.textContent, '重试');
   failStateGet = false;
 
-  // 2. Focus userPickedFocusMin resets after saveConfig so external 60m update syncs custom chip
-  const chip45 = h.doc.querySelectorAll('#popFocusDurChips [data-fmin="45"]')[0];
-  chip45.dispatchEvent({ type: 'click' });
+  // 2. #popBrandBtn click & Enter open full dashboard (tab: null), and #popGlowOpenBtn sets lamp + lux tooltip
+  assert.match(h.doc.getElementById('popGlowOpenBtn').getAttribute('title'), /Lumi Lamp · 环境光 50 lx/);
+  h.doc.getElementById('popBrandBtn').dispatchEvent({ type: 'click' });
+  h.doc.getElementById('popBrandBtn').dispatchEvent({ type: 'keydown', key: 'Enter' });
   await h.flushMicrotasks();
-  stateObj.focus.default_minutes = 60;
+  assert.equal(actions.filter(a => a.action === 'open_dashboard' && a.tab === null).length, 2);
+
+  // 3. #popFocusPillBtn reflects target/default minutes and cycles idle -> running -> paused -> running -> resting -> stop
+  assert.equal(h.doc.getElementById('popFocusLabel').textContent, '专注 25m');
+  assert.equal(h.doc.getElementById('popFocusClock').hidden, true);
+  assert.equal(h.doc.getElementById('popFocusStopBtn').hidden, true);
+
+  stateObj.focus.target_minutes = 45;
   h.win.__lbRefresh();
   await h.flushMicrotasks();
-  const customChip = h.doc.getElementById('popFocusCustomChip');
-  assert.equal(customChip.hidden, false);
-  assert.equal(customChip.textContent, '60m');
-  assert.ok(customChip.classList.contains('active'));
+  assert.equal(h.doc.getElementById('popFocusLabel').textContent, '专注 45m');
 
-  // 3. Wireless disconnect toast
-  const wDisc = h.doc.querySelectorAll('#popWirelessList .pop-mini-btn')[0];
-  wDisc.dispatchEvent({ type: 'click' });
+  const focusPill = h.doc.getElementById('popFocusPillBtn');
+  focusPill.dispatchEvent({ type: 'click' });
   await h.flushMicrotasks();
-  assert.match(h.doc.getElementById('popToast').textContent, /已断开音频：AirPods Pro/);
+  assert.ok(actions.some(a => a.action === 'focus_start' && a.minutes === 45));
+  assert.equal(focusPill.getAttribute('aria-pressed'), 'true');
+  assert.equal(h.doc.getElementById('popFocusLabel').textContent, '专注');
+  assert.equal(h.doc.getElementById('popFocusClock').hidden, false);
+  assert.equal(h.doc.getElementById('popFocusClock').textContent, '45:00');
+  assert.equal(h.doc.getElementById('popFocusStopBtn').hidden, false);
+
+  focusPill.dispatchEvent({ type: 'click' });
+  await h.flushMicrotasks();
+  assert.ok(actions.some(a => a.action === 'focus_pause'));
+  assert.equal(h.doc.getElementById('popFocusLabel').textContent, '已暂停');
+
+  focusPill.dispatchEvent({ type: 'click' });
+  await h.flushMicrotasks();
+  assert.ok(actions.some(a => a.action === 'focus_resume'));
+  assert.equal(h.doc.getElementById('popFocusLabel').textContent, '专注');
+
+  stateObj.focus.state = 'resting';
+  stateObj.focus.rest_remaining_seconds = 290;
+  h.win.__lbRefresh();
+  await h.flushMicrotasks();
+  assert.equal(h.doc.getElementById('popFocusLabel').textContent, '休息');
+  assert.equal(h.doc.getElementById('popFocusClock').textContent, '04:50');
+
+  h.doc.getElementById('popFocusStopBtn').dispatchEvent({ type: 'click' });
+  await h.flushMicrotasks();
+  assert.ok(actions.some(a => a.action === 'focus_stop'));
+  assert.equal(focusPill.getAttribute('aria-pressed'), 'false');
+  assert.equal(h.doc.getElementById('popFocusStopBtn').hidden, true);
+  assert.equal(h.doc.getElementById('popFocusLabel').textContent, '专注 45m');
 
   // 4. More menu ArrowDown / ArrowUp / Escape keyboard navigation
   const moreBtn = h.doc.getElementById('popMoreBtn');
@@ -1087,34 +1218,31 @@ test('app.js & popover.js remediations: focus error revert, Enter+change single 
   await appH.flushMicrotasks();
   assert.equal(appRequests.filter(r => r.url === '/api/state').length, stateCallsBefore + 1);
 
-  // Part B: popover.js focus chip error revert & bindLiveSlider mid-drag guard() flip
+  // Part B: popover.js slider --pct fill & bindLiveSlider mid-drag guard() flip
   let popState = makeBaseState({
     focus: { state: 'idle', default_minutes: 25, today_rounds: 0, today_focus_minutes: 0 },
   });
-  let popFailConfig = false;
   const popRequests = [];
   const popH = createDomTestHarness('popover.html', 'popover.js', async (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : null;
     popRequests.push({ url, method: opts.method || 'GET', body });
     if (url === '/api/state') return response(popState);
-    if (url === '/api/config' && popFailConfig) return response({ ok: false, error: 'rejected' }, 500);
     return response({ ok: true, state: popState });
   });
   await popH.flushMicrotasks();
 
-  // B1. Popover focus chip saveConfig error reverts active chip back to 25m
-  popFailConfig = true;
-  const popChip25 = popH.doc.querySelectorAll('#popFocusDurChips [data-fmin="25"]')[0];
-  const popChip45 = popH.doc.querySelectorAll('#popFocusDurChips [data-fmin="45"]')[0];
-  popChip45.dispatchEvent({ type: 'click' });
+  // B1. Popover sliders update --pct CSS variable on render & live input
+  const popBright = popH.doc.getElementById('popBrightSlider');
+  assert.equal(popBright.style['--pct'], '69.7%');
+  assert.equal(popH.doc.getElementById('popCtVal').textContent, '4500K');
+  popBright.value = '50';
+  popBright.dispatchEvent({ type: 'input' });
+  assert.match(popBright.style['--pct'], /^49\.5%/);
+  popBright.dispatchEvent({ type: 'change' });
   await popH.flushMicrotasks();
-  assert.equal(popChip45.classList.contains('active'), false);
-  assert.equal(popChip25.classList.contains('active'), true);
-  popFailConfig = false;
 
   // B2. Popover bindLiveSlider mid-drag guard() flip clears debounce + dragging & avoids committing to off lamp
   popRequests.length = 0;
-  const popBright = popH.doc.getElementById('popBrightSlider');
   popBright.value = '42';
   popBright.dispatchEvent({ type: 'input' });
   popState.last_known_power = false; // guard() flips false before change & timer
@@ -1140,7 +1268,7 @@ test('app.js & popover.js remediations: focus error revert, Enter+change single 
   assert.equal(popRequests.filter(r => r.url === '/api/state').length, popStatesBefore2 + 1);
 });
 
-test('Tier 5 frontend hardening: error reversions, warning preservation, focus retention, double-Enter, and wireless cache parity', async () => {
+test('Tier 5 frontend hardening: error reversions, warning preservation, focus retention, double-Enter, and popover menu focus', async () => {
   // 1. app.js slider/rhythm config rejection reverts DOM & summaries, BLE dropdown keeps focus across poll,
   //    double-Enter does not duplicate group, Shift+Tab stays trapped in drawer, and focusStartBtn keeps custom minutes
   let appState = makeBaseState({
@@ -1199,9 +1327,9 @@ test('Tier 5 frontend hardening: error reversions, warning preservation, focus r
     });
     await appH.flushMicrotasks();
 
-    // 1a. All 8 Client.post sites reject cleanly without unhandledRejection
+    // 1a. Client.post sites reject cleanly without unhandledRejection
     failAction = true;
-    for (const btnId of ['bleScanBtn', 'bleSetPwBtn', 'bleOpenAxBtn', 'bleOpenBtBtn', 'wirelessHudPreviewBtn', 'openLogBtn', 'quitAppBtn']) {
+    for (const btnId of ['bleScanBtn', 'bleSetPwBtn', 'bleOpenAxBtn', 'bleOpenBtBtn', 'openLogBtn', 'quitAppBtn']) {
       appH.doc.getElementById(btnId).dispatchEvent({ type: 'click' });
     }
     appH.doc.getElementById('bleDeviceDropdownBtn').dispatchEvent({ type: 'click' });
@@ -1272,13 +1400,9 @@ test('Tier 5 frontend hardening: error reversions, warning preservation, focus r
     slowSaveGroup = null;
     await appH.flushMicrotasks();
 
-    // 1e. #autoRulesDrawer Shift+Tab from #autoDrawerPanel wraps to last focusable inside drawer
+    // 1e. v2.0: #openAutoDrawerBtn opens the 灯具与屏幕 page (rules card) instead of a drawer
     appH.doc.getElementById('openAutoDrawerBtn').dispatchEvent({ type: 'click' });
-    assert.equal(appH.doc.activeElement.id, 'autoDrawerPanel');
-    appH.doc.dispatchEvent({ type: 'keydown', key: 'Tab', shiftKey: true });
-    assert.equal(appH.doc.getElementById('autoDrawerPanel').contains(appH.doc.activeElement), true);
-    assert.notEqual(appH.doc.activeElement.id, 'autoDrawerPanel');
-    appH.doc.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    assert.equal(appH.doc.getElementById('tab-devices').classList.contains('active'), true);
 
     // 1f. #focusStartBtn has data-no-busy="true" and starts typed custom minutes directly
     assert.equal(appH.doc.getElementById('focusStartBtn').getAttribute('data-no-busy'), 'true');
@@ -1289,47 +1413,48 @@ test('Tier 5 frontend hardening: error reversions, warning preservation, focus r
     await appH.flushMicrotasks();
     assert.ok(appRequests.some(r => r.url === '/api/action' && r.body && r.body.action === 'focus_start' && r.body.minutes === 50));
 
-    // 2. Popover: partial group warning not overwritten, menu buttons keep data-no-busy="true" & focus,
-    //    and wireless asleep_cached + cached_battery renders properly
+    // 2. Popover: #popRestoreBtn / #popBreakStrip, power warning preservation, and menu buttons keep data-no-busy="true" & focus
     const popState = makeBaseState({
-      light_groups: [{ id: 'g1', name: 'Desk', include_primary: true, sync_with_primary: false, members: [{ did: '2', name: 'Side' }], total_count: 2 }],
-      wireless: {
-        available: true,
-        devices: [],
-        popover_devices: [
-          {
-            id: 'w1',
-            name: 'MX Keys',
-            transport: '2.4g',
-            state: 'asleep_cached',
-            battery: null,
-            cached_battery: 42,
-            battery_cached: true,
-            age_seconds: 180,
-            show_in_popover: true,
-          },
-        ],
-      },
+      manual_brightness_override: true,
+      break_reminder: { enabled: true, phase: 'resting', rest_remaining_seconds: 18 },
     });
+    const popActions = [];
     const popH = createDomTestHarness('popover.html', 'popover.js', async (url, opts = {}) => {
       const body = opts.body ? JSON.parse(opts.body) : null;
       if (url === '/api/state') return response(popState);
-      if (url === '/api/group_power') {
-        return response({ ok: true, partial: true, warning: '部分灯具未响应 (1/2)', state: popState });
+      if (url === '/api/power') {
+        popState.last_known_power = !!body.power_on;
+        return response({ ok: true, warning: '部分灯具未响应 (1/2)', state: popState });
+      }
+      if (url === '/api/action' && body) {
+        popActions.push(body);
+        if (body.action === 'restore_lamp_auto') popState.manual_brightness_override = false;
+        if (body.action === 'break_skip') popState.break_reminder.phase = 'running';
       }
       if (url === '/api/config' && body) Object.assign(popState, body);
       return response({ ok: true, state: popState });
     });
     await popH.flushMicrotasks();
 
-    // 2a. Popover partial warning toast preserved
-    const grpOnBtn = popH.doc.querySelectorAll('#popGroupBar .pop-group-row .pop-mini-btn')[0];
-    grpOnBtn.dispatchEvent({ type: 'click' });
+    // 2a. Popover warning toast preserved & #popRestoreBtn / #popBreakStrip work
+    assert.equal(popH.doc.getElementById('popPowerLabel').textContent, '已开');
+    assert.equal(popH.doc.getElementById('popRestoreBtn').hidden, false);
+    assert.equal(popH.doc.getElementById('popBreakStrip').hidden, false);
+    popH.doc.getElementById('popRestoreBtn').dispatchEvent({ type: 'click' });
+    popH.doc.getElementById('popBreakSkipBtn').dispatchEvent({ type: 'click' });
+    await popH.flushMicrotasks();
+    assert.ok(popActions.some(a => a.action === 'restore_lamp_auto'));
+    assert.ok(popActions.some(a => a.action === 'break_skip'));
+    assert.equal(popH.doc.getElementById('popRestoreBtn').hidden, true);
+    assert.equal(popH.doc.getElementById('popBreakStrip').hidden, true);
+
+    popH.doc.getElementById('popPowerBtn').dispatchEvent({ type: 'click' });
     await popH.flushMicrotasks();
     assert.equal(popH.doc.getElementById('popToast').textContent, '部分灯具未响应 (1/2)');
+    assert.equal(popH.doc.getElementById('popPowerLabel').textContent, '已关');
 
     // 2b. #popMoreMenu theme & lang buttons retain data-no-busy="true" and focus
-    for (const id of ['moreBlePauseBtn', 'moreBleRoleSwitchBtn', 'moreThemeBtn', 'moreLangBtn', 'moreQuitBtn']) {
+    for (const id of ['popBrandBtn', 'moreBleRoleSwitchBtn', 'moreThemeBtn', 'moreLangBtn', 'moreQuitBtn', 'popGlowOpenBtn', 'popGuardOpenBtn']) {
       assert.equal(popH.doc.getElementById(id).getAttribute('data-no-busy'), 'true');
     }
     assert.equal(popH.doc.getElementById('moreBleRoleSwitchBtn').hidden, true);
@@ -1350,12 +1475,6 @@ test('Tier 5 frontend hardening: error reversions, warning preservation, focus r
     themeBtn.dispatchEvent({ type: 'click' });
     await popH.flushMicrotasks();
     assert.equal(popH.doc.activeElement.id, 'moreThemeBtn');
-
-    // 2c. Wireless asleep_cached + cached_battery rendering
-    const wText = popH.doc.querySelectorAll('#popWirelessList .pop-w-pill').map(el => el.textContent).join(' | ');
-    assert.ok(wText.includes('42%'), wText);
-    assert.ok(wText.includes('休眠'), wText);
-    assert.equal(wText.includes('已连接'), false, wText);
   } finally {
     process.off('unhandledRejection', onUnhandled);
   }
@@ -1649,4 +1768,311 @@ test('Keychain password saved but unreadable after app update shows re-save stat
   await p.flushMicrotasks();
   assert.equal(p.doc.getElementById('popBanner').hidden, false);
   assert.match(p.doc.getElementById('popBannerText').textContent, /Lumi was updated/);
+});
+
+test('v2.0 Popover two-gradient-card (光感 / 随身): #popGlowOpenBtn, #popGuardCard, #popBlePauseBtn & quick BLE actions', async () => {
+  const popState = makeBaseState({
+    did: null,
+    primary_device: null,
+    ble: {
+      enabled: true,
+      paused: false,
+      device_uuid: null,
+      device_name: null,
+      backup_device_uuid: null,
+      backup_device_name: null,
+      auto_unlock_enabled: false,
+      auto_lock_enabled: false,
+      lock_delay: 5,
+      discovered_devices: [],
+    },
+  });
+  const actions = [];
+  const configs = [];
+  const p = createDomTestHarness('popover.html', 'popover.js', async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url === '/api/state') return response(popState);
+    if (url === '/api/config' && body) {
+      configs.push(body);
+      if ('ble_enabled' in body) popState.ble.enabled = !!body.ble_enabled;
+      if ('ble_paused' in body) popState.ble.paused = !!body.ble_paused;
+      if ('ble_auto_unlock_enabled' in body) popState.ble.auto_unlock_enabled = !!body.ble_auto_unlock_enabled;
+      if ('ble_auto_lock_enabled' in body) popState.ble.auto_lock_enabled = !!body.ble_auto_lock_enabled;
+      return response({ ok: true, state: popState });
+    }
+    if (url === '/api/action' && body) {
+      actions.push(body);
+      return response({ ok: true, state: popState });
+    }
+    return response({ ok: true, state: popState });
+  });
+  await p.flushMicrotasks();
+
+  // 1. Unbound primary lamp shows 未连接; unbound BLE device shows 未绑定, hollow dot, and friendly prompt
+  assert.equal(p.doc.getElementById('popPowerLabel').textContent, '未连接');
+  assert.equal(p.doc.getElementById('popGuardStatusPill').textContent, '未绑定');
+  assert.equal(p.doc.getElementById('popGuardStatusDot').classList.contains('is-near'), false);
+  assert.match(p.doc.getElementById('popGuardSub').textContent, /手机或手表/);
+
+  // 2. Module open title buttons navigate to lighting & proximity tabs
+  p.doc.getElementById('popGlowOpenBtn').dispatchEvent({ type: 'click' });
+  p.doc.getElementById('popGuardOpenBtn').dispatchEvent({ type: 'click' });
+  await p.flushMicrotasks();
+  assert.ok(actions.some(a => a.action === 'open_dashboard' && a.tab === 'lighting'));
+  assert.ok(actions.some(a => a.action === 'open_dashboard' && a.tab === 'proximity'));
+
+  // 3. Bound device with live RSSI + lock delay + nearby state -> solid white dot + 在身边
+  popState.did = '1';
+  Object.assign(popState.ble, {
+    device_uuid: 'ble-phone-1',
+    device_name: '随身手机',
+    active_device_name: '随身手机',
+    rssi: -58,
+    auto_unlock_enabled: true,
+    auto_lock_enabled: true,
+    lock_delay: 5,
+    stage_presence: { nearby: true },
+  });
+  p.win.__lbRefresh();
+  await p.flushMicrotasks();
+  assert.equal(p.doc.getElementById('popPowerLabel').textContent, '已开');
+  assert.equal(p.doc.getElementById('popGuardStatusPill').textContent, '在身边');
+  assert.equal(p.doc.getElementById('popGuardStatusDot').classList.contains('is-near'), true);
+  assert.match(p.doc.getElementById('popGuardSub').textContent, /随身手机 · -58 dBm · 离开 5 秒后锁屏/);
+  assert.equal(p.doc.getElementById('popBleUnlockBtn').getAttribute('aria-pressed'), 'true');
+  assert.equal(p.doc.getElementById('popBleLockBtn').getAttribute('aria-pressed'), 'true');
+
+  // 4. 3-state #popBlePauseBtn pill: active BLE -> 暂停 (inactive pill) -> click -> 已暂停 (active pill) -> click -> 在身边
+  const pauseBtn = p.doc.getElementById('popBlePauseBtn');
+  assert.equal(pauseBtn.textContent, '暂停');
+  assert.equal(pauseBtn.getAttribute('aria-pressed'), 'false');
+
+  pauseBtn.dispatchEvent({ type: 'click' });
+  await p.flushMicrotasks();
+  assert.deepEqual(configs[configs.length - 1], { ble_paused: true });
+  assert.equal(p.doc.getElementById('popGuardStatusPill').textContent, '已暂停');
+  assert.equal(p.doc.getElementById('popGuardStatusDot').classList.contains('is-near'), false);
+  assert.equal(pauseBtn.textContent, '已暂停');
+  assert.equal(pauseBtn.getAttribute('aria-pressed'), 'true');
+
+  pauseBtn.dispatchEvent({ type: 'click' });
+  await p.flushMicrotasks();
+  assert.deepEqual(configs[configs.length - 1], { ble_paused: false });
+  assert.equal(p.doc.getElementById('popGuardStatusPill').textContent, '在身边');
+  assert.equal(pauseBtn.textContent, '暂停');
+
+  // When ble.enabled === false: #popBlePauseBtn shows 开启; clicking enables BLE
+  popState.ble.enabled = false;
+  p.win.__lbRefresh();
+  await p.flushMicrotasks();
+  assert.equal(p.doc.getElementById('popGuardStatusPill').textContent, '已关闭');
+  assert.equal(pauseBtn.textContent, '开启');
+  assert.equal(p.doc.getElementById('popBleUnlockBtn').getAttribute('aria-pressed'), 'false');
+
+  // Clicking #popBleUnlockBtn when BLE is off auto-enables ble_enabled + ble_auto_unlock_enabled
+  p.doc.getElementById('popBleUnlockBtn').dispatchEvent({ type: 'click' });
+  await p.flushMicrotasks();
+  assert.deepEqual(configs[configs.length - 1], { ble_enabled: true, ble_paused: false, ble_auto_unlock_enabled: true });
+  assert.equal(p.doc.getElementById('popBleUnlockBtn').getAttribute('aria-pressed'), 'true');
+
+  // 5. Quick toggle buttons & Lock Now action
+  p.doc.getElementById('popBleUnlockBtn').dispatchEvent({ type: 'click' });
+  await p.flushMicrotasks();
+  assert.deepEqual(configs[configs.length - 1], { ble_auto_unlock_enabled: false });
+  assert.equal(p.doc.getElementById('popBleUnlockBtn').getAttribute('aria-pressed'), 'false');
+
+  p.doc.getElementById('popBleLockBtn').dispatchEvent({ type: 'click' });
+  await p.flushMicrotasks();
+  assert.deepEqual(configs[configs.length - 1], { ble_auto_lock_enabled: false });
+  assert.equal(p.doc.getElementById('popBleLockBtn').getAttribute('aria-pressed'), 'false');
+
+  actions.length = 0;
+  p.doc.getElementById('popBleLockNowBtn').dispatchEvent({ type: 'click' });
+  await p.flushMicrotasks();
+  assert.ok(actions.some(a => a.action === 'ble_lock_now'));
+});
+
+test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) and Popover (#popUpdateBar)', async () => {
+  const appState = makeBaseState({
+    version: '2.0.0',
+    auto_update_enabled: true,
+  });
+  const appActions = [];
+  const appConfigs = [];
+  let statePollCount = 0;
+  const appH = createDomTestHarness('index.html', 'app.js', async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url === '/api/state') {
+      statePollCount += 1;
+      return response(appState);
+    }
+    if (url === '/api/config' && body) {
+      appConfigs.push(body);
+      Object.assign(appState, body);
+      return response({ ok: true, state: appState });
+    }
+    if (url === '/api/action' && body) {
+      appActions.push(body);
+      if (body.action === 'update_check') {
+        appState.update = Object.assign({}, appState.update, {
+          state: 'available',
+          latest_version: '2.1.0',
+          total_bytes: 19293798,
+          release_notes: '<b>HTML tag literal</b>\n• 修复合盖锁屏',
+        });
+        return response({ ok: true, update: appState.update });
+      }
+      if (body.action === 'update_download') {
+        appState.update = Object.assign({}, appState.update, {
+          state: 'downloading',
+          progress: 0.45,
+          downloaded_bytes: 8682209,
+          total_bytes: 19293798,
+        });
+        return response({ ok: true, update: appState.update });
+      }
+      if (body.action === 'update_install') {
+        appState.update = Object.assign({}, appState.update, { state: 'installing' });
+        return response({ ok: true, update: appState.update });
+      }
+      return response({ ok: true, state: appState });
+    }
+    return response({ ok: true, state: appState });
+  });
+  await appH.flushMicrotasks();
+
+  // 1. Initial idle state
+  assert.equal(appH.doc.getElementById('aboutVersionTag').textContent, 'v2.0.0');
+  assert.equal(appH.doc.getElementById('footUpdateBadge').hidden, true);
+  assert.equal(appH.doc.getElementById('updateProgressWrap').hidden, true);
+  assert.equal(appH.doc.getElementById('updateNotesBox').hidden, true);
+  assert.equal(appH.doc.getElementById('updateActionBtn').textContent, '检查更新');
+  assert.equal(appH.doc.getElementById('updateActionBtn').disabled, false);
+  assert.equal(appH.doc.getElementById('autoUpdateSwitch').checked, true);
+
+  // 2. Toggle #autoUpdateSwitch
+  const autoSw = appH.doc.getElementById('autoUpdateSwitch');
+  autoSw.checked = false;
+  autoSw.dispatchEvent({ type: 'change' });
+  await appH.flushMicrotasks();
+  assert.deepEqual(appConfigs[appConfigs.length - 1], { auto_update_enabled: false });
+
+  // 3. Click #updateActionBtn in idle -> update_check -> available
+  appH.doc.getElementById('updateActionBtn').dispatchEvent({ type: 'click' });
+  await appH.flushMicrotasks();
+  assert.ok(appActions.some(a => a.action === 'update_check'));
+  assert.equal(appH.doc.getElementById('footUpdateBadge').hidden, false);
+  assert.equal(appH.doc.getElementById('footUpdateBadge').textContent, 'v2.1.0 新版本');
+  assert.equal(appH.doc.getElementById('updateActionBtn').textContent, '下载更新');
+  assert.equal(appH.doc.getElementById('updateNotesBox').hidden, false);
+  assert.match(appH.doc.getElementById('updateNotesBox').textContent, /<b>HTML tag literal<\/b>/);
+
+  // 4. Click #updateActionBtn in available -> update_download -> downloading with progress bar & 1s polling
+  appH.doc.getElementById('updateActionBtn').dispatchEvent({ type: 'click' });
+  await appH.flushMicrotasks();
+  assert.ok(appActions.some(a => a.action === 'update_download'));
+  assert.equal(appH.doc.getElementById('updateProgressWrap').hidden, false);
+  assert.equal(appH.doc.getElementById('updateProgressFill').style.width, '45%');
+  assert.match(appH.doc.getElementById('updateStatusTitle').textContent, /45%/);
+  assert.equal(appH.doc.getElementById('updateActionBtn').disabled, true);
+
+  const fastInterval = appH.intervals.find(it => it.ms === 1000);
+  assert.ok(fastInterval, 'app.js must register ~1s update progress poll interval');
+  const beforeFastPoll = statePollCount;
+  fastInterval.fn();
+  await appH.flushMicrotasks();
+  assert.equal(statePollCount, beforeFastPoll + 1);
+
+  // 5. Verifying -> Ready (dev mode !can_install vs packaged can_install)
+  appState.update.state = 'verifying';
+  appH.win.__lbRefresh();
+  await appH.flushMicrotasks();
+  assert.equal(appH.doc.getElementById('updateProgressWrap').hidden, false);
+  assert.equal(appH.doc.getElementById('updateProgressFill').style.width, '100%');
+  assert.equal(appH.doc.getElementById('updateActionBtn').disabled, true);
+
+  appState.update.state = 'ready';
+  appState.update.can_install = false;
+  appH.win.__lbRefresh();
+  await appH.flushMicrotasks();
+  assert.equal(appH.doc.getElementById('updateActionBtn').textContent, '检查更新');
+  assert.equal(appH.doc.getElementById('updateActionBtn').disabled, false);
+  assert.match(appH.doc.getElementById('updateStatusSub').textContent, /Lumi\.app/);
+
+  appState.update.can_install = true;
+  appH.win.__lbRefresh();
+  await appH.flushMicrotasks();
+  assert.equal(appH.doc.getElementById('footUpdateBadge').textContent, 'v2.1.0 可安装');
+  assert.equal(appH.doc.getElementById('updateActionBtn').textContent, '安装并重启');
+
+  // Clicking #footUpdateBadge navigates to settings tab
+  appH.doc.getElementById('footUpdateBadge').dispatchEvent({ type: 'click' });
+  await appH.flushAllTimers();
+  assert.equal(appH.doc.getElementById('tab-settings').classList.contains('active'), true);
+
+  // Clicking #updateActionBtn when ready && can_install posts update_install -> installing (disabled)
+  appH.doc.getElementById('updateActionBtn').dispatchEvent({ type: 'click' });
+  await appH.flushMicrotasks();
+  assert.ok(appActions.some(a => a.action === 'update_install'));
+  assert.equal(appH.doc.getElementById('updateActionBtn').disabled, true);
+
+  // 6. Error state shows u.error and re-enables 检查更新
+  appState.update = Object.assign({}, appState.update, {
+    state: 'error',
+    error: '无法连接 GitHub，请检查网络',
+    error_code: 'network',
+  });
+  appH.win.__lbRefresh();
+  await appH.flushMicrotasks();
+  assert.equal(appH.doc.getElementById('updateStatusSub').textContent, '无法连接 GitHub，请检查网络');
+  assert.equal(appH.doc.getElementById('updateActionBtn').textContent, '检查更新');
+  assert.equal(appH.doc.getElementById('updateActionBtn').disabled, false);
+
+  // 7. Popover #popUpdateBar visibility & actions across update states
+  const popState = makeBaseState({ version: '2.0.0' });
+  const popActions = [];
+  const popH = createDomTestHarness('popover.html', 'popover.js', async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url === '/api/state') return response(popState);
+    if (url === '/api/action' && body) {
+      popActions.push(body);
+      if (body.action === 'update_install') {
+        popState.update.state = 'installing';
+        return response({ ok: true, update: popState.update });
+      }
+      return response({ ok: true, state: popState });
+    }
+    return response({ ok: true, state: popState });
+  });
+  await popH.flushMicrotasks();
+
+  assert.equal(popH.doc.getElementById('popUpdateBar').hidden, true);
+
+  popState.update = Object.assign({}, popState.update, {
+    state: 'downloading',
+    latest_version: '2.1.0',
+    progress: 0.6,
+  });
+  popH.win.__lbRefresh();
+  await popH.flushMicrotasks();
+  assert.equal(popH.doc.getElementById('popUpdateBar').hidden, false);
+  assert.match(popH.doc.getElementById('popUpdateText').textContent, /v2\.1\.0.*60%/);
+  assert.equal(popH.doc.getElementById('popUpdateBtn').textContent, '查看更新');
+  popH.doc.getElementById('popUpdateBtn').dispatchEvent({ type: 'click' });
+  await popH.flushMicrotasks();
+  assert.ok(popActions.some(a => a.action === 'open_dashboard' && a.tab === 'settings'));
+
+  popActions.length = 0;
+  popState.update = Object.assign({}, popState.update, {
+    state: 'ready',
+    latest_version: '2.1.0',
+    can_install: true,
+  });
+  popH.win.__lbRefresh();
+  await popH.flushMicrotasks();
+  assert.equal(popH.doc.getElementById('popUpdateBar').hidden, false);
+  assert.equal(popH.doc.getElementById('popUpdateBtn').textContent, '安装并重启');
+  popH.doc.getElementById('popUpdateBtn').dispatchEvent({ type: 'click' });
+  await popH.flushMicrotasks();
+  assert.ok(popActions.some(a => a.action === 'update_install'));
 });

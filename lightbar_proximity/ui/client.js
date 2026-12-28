@@ -47,8 +47,7 @@
       "open_log",
       "close_popover",
       "ble_open_privacy",
-      "ble_prompt_password",
-      "wireless_preview_hud"
+      "ble_prompt_password"
     ];
     var quiet = payload && quietActions.indexOf(payload.action) >= 0;
     if (quiet) return send(path, payload, true);

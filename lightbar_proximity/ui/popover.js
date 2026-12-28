@@ -1,4 +1,4 @@
-/* Lumi v1.4.1 Menu Bar Popover Controller — Honest Tri-State & Multi-Group Renderer */
+/* Lumi v2.0 Menu Bar Popover Controller — Two Vivid Solid-Gradient Cards (光感 / 随身) */
 (function () {
   "use strict";
 
@@ -11,9 +11,6 @@
   var Client = window.LumiClient;
   var state = null;
   var lang = "zh";
-  var focusMin = 25;
-  var userPickedFocusMin = false;
-  var focusPickSeq = 0;
   var menuOpen = false;
   var retryingLamp = false;
   var dragging = {};
@@ -149,6 +146,31 @@
     return null;
   }
 
+  function updateSliderFill(el, forceEmpty) {
+    if (!el || !el.style || typeof el.style.setProperty !== "function") return;
+    if (forceEmpty) {
+      el.style.setProperty("--pct", "0%");
+      return;
+    }
+    var rawMin = el.min !== undefined && el.min !== "" ? el.min : (el.getAttribute ? el.getAttribute("min") : null);
+    var rawMax = el.max !== undefined && el.max !== "" ? el.max : (el.getAttribute ? el.getAttribute("max") : null);
+    var min = rawMin != null && rawMin !== "" ? Number(rawMin) : 0;
+    var max = rawMax != null && rawMax !== "" ? Number(rawMax) : 100;
+    var val = Number(el.value);
+    if (!Number.isFinite(min)) min = 0;
+    if (!Number.isFinite(max) || max <= min) max = min + 100;
+    if (!Number.isFinite(val)) val = min;
+    var pct = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
+    el.style.setProperty("--pct", pct.toFixed(1) + "%");
+  }
+
+  function getFocusTargetMinutes(s) {
+    var focus = (s && s.focus) || {};
+    var raw = Number(focus.target_minutes || focus.default_minutes || (s && s.focus_default_minutes) || 25);
+    if (!Number.isFinite(raw) || raw <= 0) return 25;
+    return Math.max(5, Math.min(240, Math.round(raw)));
+  }
+
   function reportHeight(force) {
     var root = $("popRoot");
     if (!root) return;
@@ -203,6 +225,10 @@
       var key = el.getAttribute("data-i18n-aria");
       if (key) el.setAttribute("aria-label", t(key));
     });
+    document.querySelectorAll("[data-i18n-title]").forEach(function (el) {
+      var key = el.getAttribute("data-i18n-title");
+      if (key) el.setAttribute("title", t(key));
+    });
     $("popMoreBtn").setAttribute("aria-label", t("pop_more_aria"));
   }
 
@@ -246,6 +272,10 @@
         state = res.state;
         render(state);
       } else {
+        if (res && res.update && state) {
+          state.update = res.update;
+          render(state);
+        }
         await fetchState();
       }
       return res;
@@ -262,12 +292,23 @@
     return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
   }
 
-  function formatCacheAge(sec) {
-    var s = Math.max(0, Math.round(Number(sec) || 0));
-    if (s < 60) return t("wireless_age_now");
-    if (s < 3600) return t("wireless_age_min", { n: Math.floor(s / 60) });
-    if (s < 86400) return t("wireless_age_hour", { n: Math.floor(s / 3600) });
-    return t("wireless_age_day", { n: Math.floor(s / 86400) });
+  function normalizeVerTag(raw) {
+    if (!raw) return "";
+    var cleaned = String(raw).trim().replace(/^[vV]/, "");
+    return cleaned ? "v" + cleaned : "";
+  }
+
+  function calcUpdatePercent(u) {
+    if (!u) return 0;
+    var st = u.state || "idle";
+    if (st === "verifying" || st === "ready" || st === "installing") return 100;
+    var p = Number(u.progress);
+    if (Number.isFinite(p) && p > 1) return Math.min(100, Math.max(0, Math.round(p)));
+    if (Number.isFinite(p) && p > 0) return Math.min(100, Math.max(0, Math.round(p * 100)));
+    var tot = Number(u.total_bytes || 0);
+    var done = Number(u.downloaded_bytes || 0);
+    if (tot > 0 && done > 0) return Math.min(100, Math.max(0, Math.round((done / tot) * 100)));
+    return 0;
   }
 
   function handleRetry() {
@@ -278,7 +319,6 @@
       .then(function (r) {
         if (r && r.state) state = r.state;
         if (!r) return;
-        /* 重试结果必须给出明确反馈，否则用户只能看到横幅原样不动 */
         var fb = formatLanProbeFeedback(r);
         showToast(fb.msg, fb.isError);
       })
@@ -292,27 +332,7 @@
 
   function openDashboardTab(tab) {
     closeMoreMenu(false);
-    Client.post("/api/action", { action: "open_dashboard", tab: tab || "lighting" }).catch(function () {});
-  }
-
-  function getLightGroups(s) {
-    if (Array.isArray(s.light_groups) && s.light_groups.length > 0) {
-      return s.light_groups;
-    }
-    var legacy = Array.isArray(s.group_devices)
-      ? s.group_devices.filter(function (g) { return g.enabled !== false; })
-      : [];
-    if (legacy.length > 0) {
-      return [{
-        id: "grp_default",
-        name: t("group_title"),
-        sync_with_primary: !!s.group_sync_enabled,
-        include_primary: true,
-        members: legacy,
-        total_count: legacy.length + (hasPrimaryDevice(s) ? 1 : 0),
-      }];
-    }
-    return [];
+    Client.post("/api/action", { action: "open_dashboard", tab: tab || null }).catch(function () {});
   }
 
   function render(s) {
@@ -330,38 +350,15 @@
     var stateUnknown = online && powerVal !== true && powerVal !== false;
     var canTune = online && powerVal === true;
     var rhythm = s.rhythm || {};
+    var rhythmOn = rhythm.enabled != null ? !!rhythm.enabled : !!s.rhythm_enabled;
     var ble = s.ble || {};
     var focus = s.focus || {};
     var brk = s.break_reminder || s.eye_break || {};
     var signedIn = !!(s.has_credentials || s.mijia_signed_in);
     var curLux = getAmbientLux(s);
+    var focusMin = getFocusTargetMinutes(s);
 
-    var defMin = Number(focus.default_minutes || s.focus_default_minutes || 0);
-    if (!userPickedFocusMin && defMin > 0 && defMin <= 240) {
-      focusMin = Math.round(defMin);
-    }
-    /* 默认时长不在 25/45 时，补一个自定义时长按钮，保证总有一个按钮处于选中态 */
-    var customChip = $("popFocusCustomChip");
-    if (customChip) {
-      var isPreset = focusMin === 25 || focusMin === 45;
-      customChip.hidden = isPreset;
-      if (!isPreset) {
-        customChip.setAttribute("data-fmin", String(focusMin));
-        customChip.textContent = focusMin + "m";
-      }
-    }
-
-    /* 1. Header Lux & More Menu Dynamic Items */
-    $("popLuxVal").textContent = curLux != null ? Math.round(curLux) + " lx" : "—";
-
-    var blePauseBtn = $("moreBlePauseBtn");
-    if (ble.enabled) {
-      blePauseBtn.hidden = false;
-      blePauseBtn.textContent = ble.paused ? t("pop_more_resume_ble") : t("pop_more_pause_ble");
-    } else {
-      blePauseBtn.hidden = true;
-    }
-
+    /* 1. Header More Menu Dynamic Items */
     var bleRoleBtn = $("moreBleRoleSwitchBtn");
     if (bleRoleBtn) {
       if (ble.enabled && ble.device_uuid && ble.backup_device_uuid) {
@@ -379,18 +376,32 @@
     var thLabel = thPref === "dark" ? t("theme_dark") : (thPref === "light" ? t("theme_light") : t("theme_auto"));
     $("moreThemeBtn").textContent = t("pop_more_theme", { theme: thLabel });
 
-    /* 2. Independent Auto-Lighting Quick Pills */
-    var pPower = $("popAutoPowerBtn");
-    var pAmb = $("popAutoAmbientBtn");
-    var pRhy = $("popAutoRhythmBtn");
-    pPower.classList.toggle("active", !!s.auto_enabled);
-    pPower.setAttribute("aria-pressed", String(!!s.auto_enabled));
-    pAmb.classList.toggle("active", !!s.auto_brightness_enabled);
-    pAmb.setAttribute("aria-pressed", String(!!s.auto_brightness_enabled));
-    pRhy.classList.toggle("active", !!rhythm.enabled);
-    pRhy.setAttribute("aria-pressed", String(!!rhythm.enabled));
+    /* 2. Card 1 — 光感: Title Tooltip, Power Toggle & Contextual Banner */
+    var lampDisplayName = hasPrimary
+      ? (s.model_label || s.device_name || (s.primary_device && (s.primary_device.name || s.primary_device.model_label)) || t("primary_card_default"))
+      : t("no_device");
+    var glowBtn = $("popGlowOpenBtn");
+    if (glowBtn) {
+      var tipParts = [lampDisplayName];
+      if (curLux != null) tipParts.push(t("splash_lux", { lux: Math.round(curLux) }));
+      glowBtn.setAttribute("title", tipParts.join(" · "));
+    }
 
-    /* 3. Contextual Banner (Strict Honest Connection State) */
+    var popCard = $("popLampCard");
+    var pwrBtn = $("popPowerBtn");
+    var blind = canBlindControl(s);
+    var shownOn = poweredOn || (blind && effectivePower(s) === true);
+    if (popCard) popCard.classList.toggle("is-lit", !!(online && shownOn));
+    pwrBtn.disabled = !(online || blind);
+    pwrBtn.classList.toggle("is-on", shownOn);
+    pwrBtn.classList.toggle("is-unconfirmed", blind);
+    pwrBtn.setAttribute("aria-pressed", String(shownOn));
+    if (!hasPrimary) {
+      $("popPowerLabel").textContent = t("pop_power_disconnected");
+    } else {
+      $("popPowerLabel").textContent = shownOn ? t("splash_lamp_on") : t("splash_lamp_off");
+    }
+
     var banner = $("popBanner");
     var bDot = $("popBannerDot");
     var bText = $("popBannerText");
@@ -411,7 +422,6 @@
       bBtn.disabled = retryingLamp;
       bBtn.onclick = handleRetry;
     } else if (s.away_from_lan) {
-      /* 离开灯具局域网时后端同时会把 device_online 置为 false，需优先于“离线”分支提示 */
       banner.hidden = false;
       bText.textContent = t("lan_paused_notice");
       bBtn.textContent = retryingLamp ? t("retrying_btn") : t("retry_btn");
@@ -432,6 +442,11 @@
       bBtn.disabled = retryingLamp;
       bBtn.setAttribute("aria-busy", String(retryingLamp));
       bBtn.onclick = handleRetry;
+    } else if (stateUnknown) {
+      banner.hidden = false;
+      bText.textContent = t("lamp_state_unknown_sync");
+      bBtn.textContent = t("sync_now");
+      bBtn.onclick = function () { runAction({ action: "sync_state" }); };
     } else if (ble.enabled && ble.auto_unlock_enabled && !ble.accessibility_trusted) {
       banner.hidden = false;
       bText.textContent = t("ax_unlock_notice");
@@ -446,364 +461,112 @@
       banner.hidden = true;
     }
 
-    /* 4. Primary Light Card */
-    var lampDisplayName = hasPrimary
-      ? (s.model_label || s.device_name || (s.primary_device && (s.primary_device.name || s.primary_device.model_label)) || t("primary_card_default"))
-      : t("no_device");
-    $("popLampName").textContent = lampDisplayName;
-
-    var popCard = $("popLampCard");
-    var pwrBtn = $("popPowerBtn");
-    var blind = canBlindControl(s);
-    var shownOn = poweredOn || (blind && effectivePower(s) === true);
-    if (popCard) popCard.classList.toggle("is-lit", !!(online && shownOn));
-    pwrBtn.disabled = !(online || blind);
-    pwrBtn.classList.toggle("is-on", shownOn);
-    pwrBtn.classList.toggle("is-unconfirmed", blind);
-    pwrBtn.setAttribute("aria-pressed", String(shownOn));
-    $("popPowerLabel").textContent = shownOn ? t("power_toggle_on") : t("power_toggle_off");
-
+    /* 3. Card 1 Sliders */
     var supportsDim = !hasPrimary || s.supports_brightness !== false;
     var supportsCt = !hasPrimary || s.supports_color_temp !== false;
-    /* 未绑定主灯时不展示调光区，避免出现“上次 54%”之类与任何灯具无关的陈旧读数 */
     $("popSlidersWrap").hidden = !hasPrimary || !!(!supportsDim && !supportsCt);
     $("popSlidersWrap").classList.toggle("is-muted", !canTune);
 
     var bBlock = $("popBrightBlock");
+    var bSlider = $("popBrightSlider");
     bBlock.hidden = !supportsDim;
-    $("popBrightSlider").disabled = !canTune;
+    bSlider.disabled = !canTune;
     var rawB = s.last_known_brightness;
     var hasKnownB = rawB != null && Number.isFinite(Number(rawB));
     bBlock.classList.toggle("is-unknown", !hasKnownB);
     if (!dragging.bright) {
       if (hasKnownB) {
-        $("popBrightSlider").value = String(rawB);
+        bSlider.value = String(rawB);
         $("popBrightVal").textContent = online
           ? Math.round(Number(rawB)) + "%"
           : t("last_reading", { val: Math.round(Number(rawB)) + "%" });
+        updateSliderFill(bSlider, false);
       } else {
         $("popBrightVal").textContent = "—";
+        updateSliderFill(bSlider, true);
       }
     }
 
     var ctMin = Number(s.color_temp_min || 2700);
     var ctMax = Number(s.color_temp_max || 6500);
     var ctBlock = $("popCtBlock");
+    var ctSlider = $("popCtSlider");
     ctBlock.hidden = !supportsCt;
-    $("popCtSlider").min = String(ctMin);
-    $("popCtSlider").max = String(ctMax);
-    $("popCtSlider").disabled = !canTune;
-    $("popCtMin").textContent = t("warm_k", { k: ctMin });
-    $("popCtMax").textContent = t("cool_k", { k: ctMax });
+    ctSlider.min = String(ctMin);
+    ctSlider.max = String(ctMax);
+    ctSlider.disabled = !canTune;
 
     var rawCt = s.last_known_color_temp;
     var hasKnownCt = rawCt != null && Number.isFinite(Number(rawCt));
     ctBlock.classList.toggle("is-unknown", !hasKnownCt);
     if (!dragging.ct) {
       if (hasKnownCt) {
-        $("popCtSlider").value = String(rawCt);
+        ctSlider.value = String(rawCt);
         $("popCtVal").textContent = online
-          ? Math.round(Number(rawCt)) + " K"
-          : t("last_reading", { val: Math.round(Number(rawCt)) + " K" });
+          ? Math.round(Number(rawCt)) + "K"
+          : t("last_reading", { val: Math.round(Number(rawCt)) + "K" });
+        updateSliderFill(ctSlider, false);
       } else {
         $("popCtVal").textContent = "—";
+        updateSliderFill(ctSlider, true);
       }
     }
 
-    var activeScene = (canTune && s.manual_brightness_override) ? s.active_scene : null;
-    ["daily", "work", "rest"].forEach(function (sc) {
-      var sb = sc === "daily" ? $("popSceneDaily") : (sc === "work" ? $("popSceneWork") : $("popSceneRest"));
-      sb.disabled = !canTune;
-      sb.classList.toggle("active", activeScene === sc);
-    });
+    /* 4. Card 1 Quick Pills (Auto, Ambient, Rhythm, Focus + Restore / Stop / Eye-Break) */
+    var pPower = $("popAutoPowerBtn");
+    var pAmb = $("popAutoAmbientBtn");
+    var pRhy = $("popAutoRhythmBtn");
+    pPower.classList.toggle("active", !!s.auto_enabled);
+    pPower.setAttribute("aria-pressed", String(!!s.auto_enabled));
+    pAmb.classList.toggle("active", !!s.auto_brightness_enabled);
+    pAmb.setAttribute("aria-pressed", String(!!s.auto_brightness_enabled));
+    pRhy.classList.toggle("active", rhythmOn);
+    pRhy.setAttribute("aria-pressed", String(rhythmOn));
 
-    /* Lamp Note, State Sync & Restore Auto */
-    var noteEl = $("popLampNote");
+    var fPhase = focus.state || focus.phase || "idle";
+    var fPill = $("popFocusPillBtn");
+    var fLabel = $("popFocusLabel");
+    var fClock = $("popFocusClock");
+    var fStop = $("popFocusStopBtn");
+    var fActive = fPhase !== "idle";
+    fPill.classList.toggle("active", fActive);
+    fPill.setAttribute("aria-pressed", String(fActive));
+    fStop.hidden = !fActive;
+
+    if (!fActive) {
+      fLabel.textContent = t("pop_focus_pill_idle", { min: focusMin });
+      fClock.hidden = true;
+      fPill.setAttribute("title", t("focus_start_btn"));
+    } else if (fPhase === "resting") {
+      fLabel.textContent = t("pop_rest_word");
+      fClock.hidden = false;
+      fClock.textContent = formatClock(focus.rest_remaining_seconds);
+      fPill.setAttribute("title", t("focus_state_resting"));
+    } else if (fPhase === "paused_manual" || fPhase === "waiting_resume" || fPhase === "paused_away") {
+      fLabel.textContent = t("pop_focus_paused_word");
+      fClock.hidden = false;
+      fClock.textContent = formatClock(focus.remaining_seconds);
+      fPill.setAttribute("title", t("pop_focus_resume"));
+    } else {
+      fLabel.textContent = t("pop_focus_word");
+      fClock.hidden = false;
+      fClock.textContent = formatClock(focus.remaining_seconds);
+      fPill.setAttribute("title", t("pop_focus_pause"));
+    }
+
     var restBtn = $("popRestoreBtn");
-    var syncBtn = $("popSyncStateBtn");
-    var anyAuto = !!(s.auto_brightness_enabled || rhythm.enabled);
+    var anyAuto = !!(s.auto_brightness_enabled || rhythmOn);
     var inGrace = !!(rhythm.manual_grace || rhythm.manual_grace_active);
     var graceSec = Number(rhythm.grace_remaining_seconds || 0);
-    var hasGrace = !!(rhythm.enabled && inGrace && graceSec > 0);
-    syncBtn.hidden = true;
-
-    if (!hasPrimary) {
-      noteEl.textContent = t("setup_needed_desc_short");
-      restBtn.hidden = true;
-    } else if (checking) {
-      noteEl.textContent = t("lamp_checking");
-      restBtn.hidden = true;
-    } else if (!online) {
-      /* 顶部横幅已说明离线原因，这里只解释下方读数的含义，避免两处重复同一句话 */
-      if (s.lan_rpc_unresponsive) {
-        var ep = effectivePower(s);
-        noteEl.textContent = ep === null
-          ? t("lamp_rpc_note")
-          : t("lamp_unconfirmed_note", { state: t(ep ? "word_lit" : "word_unlit") });
-      } else {
-        noteEl.textContent = t("unreachable_desc");
-      }
-      restBtn.hidden = true;
-    } else if (stateUnknown) {
-      noteEl.textContent = t("lamp_state_unknown_sync");
-      syncBtn.hidden = false;
-      restBtn.hidden = true;
-    } else if (poweredOff) {
-      var alsTh = s.bright_lux_threshold != null ? Number(s.bright_lux_threshold) : 100;
-      if (s.auto_enabled && s.als_gate_enabled && curLux != null && curLux >= alsTh) {
-        noteEl.textContent = t("lamp_off_als_gated", { lux: Math.round(alsTh) });
-      } else {
-        noteEl.textContent = t("lamp_off_hint");
-      }
+    var hasGrace = !!(rhythmOn && inGrace && graceSec > 0);
+    if (!hasPrimary || checking || !online || stateUnknown || poweredOff) {
       restBtn.hidden = true;
     } else if (s.manual_brightness_override) {
-      noteEl.textContent = (s.active_scene === "daily" || s.active_scene === "work" || s.active_scene === "rest")
-        ? t("lamp_manual_scene", { scene: t("scene_" + s.active_scene) })
-        : t("lamp_manual_custom");
       restBtn.hidden = !anyAuto;
     } else if (hasGrace) {
-      noteEl.textContent = t("lamp_rhythm_grace_left", { min: Math.max(1, Math.ceil(graceSec / 60)) });
       restBtn.hidden = false;
-    } else if (s.auto_brightness_enabled && rhythm.enabled) {
-      noteEl.textContent = t("lamp_auto_following");
-      restBtn.hidden = true;
-    } else if (s.auto_brightness_enabled) {
-      noteEl.textContent = t("lamp_auto_ambient_only");
-      restBtn.hidden = true;
-    } else if (rhythm.enabled) {
-      noteEl.textContent = t("lamp_auto_rhythm_only", { ct: rhythm.target_ct || 4600 });
-      restBtn.hidden = true;
     } else {
-      noteEl.textContent = t("lamp_auto_off");
       restBtn.hidden = true;
-    }
-
-    /* Multi-Group Quick Rows */
-    var groups = getLightGroups(s);
-    var grpBar = $("popGroupBar");
-    grpBar.innerHTML = "";
-    grpBar.hidden = groups.length === 0;
-    groups.forEach(function (g) {
-      var row = document.createElement("div");
-      row.className = "pop-group-row";
-      var meta = document.createElement("div");
-      meta.className = "pop-group-meta";
-      var lbl = document.createElement("span");
-      lbl.className = "pop-group-label";
-      var nCount = Number(g.total_count != null ? g.total_count : ((g.members || []).length));
-      lbl.textContent = (g.name || t("group_title")) + " · " + t("group_count_lamps", { n: nCount });
-      meta.appendChild(lbl);
-      if (g.sync_with_primary) {
-        var syncTag = document.createElement("span");
-        syncTag.className = "pop-group-sync-chip";
-        syncTag.textContent = t("group_sync_chip");
-        syncTag.title = t("group_sync_badge");
-        meta.appendChild(syncTag);
-      }
-      var btns = document.createElement("div");
-      btns.className = "pop-group-btns";
-      function triggerGroupPower(groupObj, powerOn) {
-        Client.post("/api/group_power", { power_on: powerOn, group_id: groupObj.id })
-          .then(function (res) {
-            if (!res) return;
-            if (res.ok) {
-              if (!res.warning) {
-                showToast(
-                  t(powerOn ? "group_on_toast" : "group_off_toast", {
-                    name: groupObj.name || t("group_title"),
-                  })
-                );
-              }
-            } else if (res.error) {
-              showToast(res.error, true);
-            }
-          })
-          .catch(function () {})
-          .finally(fetchState);
-      }
-      var onB = document.createElement("button");
-      onB.type = "button";
-      onB.className = "pop-mini-btn";
-      onB.textContent = t("group_all_on");
-      onB.addEventListener("click", function () { triggerGroupPower(g, true); });
-      var offB = document.createElement("button");
-      offB.type = "button";
-      offB.className = "pop-mini-btn";
-      offB.textContent = t("group_all_off");
-      offB.addEventListener("click", function () { triggerGroupPower(g, false); });
-      btns.appendChild(onB);
-      btns.appendChild(offB);
-      row.appendChild(meta);
-      row.appendChild(btns);
-      grpBar.appendChild(row);
-    });
-
-    /* 4b. Native Wireless Audio & Peripheral Battery Card */
-    var wireless = s.wireless || {};
-    var wListRaw = Array.isArray(wireless.popover_devices) && wireless.popover_devices.length > 0
-      ? wireless.popover_devices
-      : (Array.isArray(wireless.devices)
-        ? wireless.devices.filter(function (d) { return d && d.state && d.state !== "disconnected"; })
-        : []);
-    var wCard = $("popWirelessCard");
-    var wListEl = $("popWirelessList");
-    var lowThresh = Number(s.wireless_low_battery_threshold || 20);
-    if (wCard && wListEl) {
-      wListEl.innerHTML = "";
-      wCard.hidden = wListRaw.length === 0;
-      wListRaw.forEach(function (d) {
-        var row = document.createElement("div");
-        row.className = "pop-w-row";
-
-        var main = document.createElement("div");
-        main.className = "pop-w-main";
-
-        var nm = document.createElement("div");
-        nm.className = "pop-w-name";
-        nm.textContent = d.name || t("wireless_unnamed_device");
-        main.appendChild(nm);
-
-        var badges = document.createElement("div");
-        badges.className = "pop-w-badges";
-
-        if (d.is_default_output) {
-          var outTag = document.createElement("span");
-          outTag.className = "pop-w-pill is-active-out";
-          outTag.textContent = t("wireless_state_active_output");
-          badges.appendChild(outTag);
-        }
-
-        var hasPods = d.left_battery != null || d.right_battery != null || d.case_battery != null;
-        if (hasPods) {
-          [
-            ["wireless_pod_l", d.left_battery, d.left_charging, false],
-            ["wireless_pod_r", d.right_battery, d.right_charging, false],
-            ["wireless_pod_case", d.case_battery, d.case_charging, !!d.case_cached],
-          ].forEach(function (entry) {
-            if (entry[1] == null) return;
-            var pct = Math.round(Number(entry[1]));
-            var pill = document.createElement("span");
-            pill.className = "pop-w-pill" +
-              (!entry[2] && !entry[3] && pct <= lowThresh ? " is-low" : "") +
-              (entry[3] ? " is-muted" : "");
-            pill.textContent = t(entry[0]) + " " + pct + "%" + (entry[2] ? " ⚡" : "");
-            badges.appendChild(pill);
-          });
-        } else if (d.battery != null || d.cached_battery != null) {
-          var rawBatt = d.battery != null ? d.battery : d.cached_battery;
-          var bPct = Math.round(Number(rawBatt));
-          var isCachedBatt = d.battery == null || !!d.battery_cached;
-          var trKey = "wireless_tag_" + (d.transport === "2.4g" || d.transport === "24g" ? "24g" : (d.transport || "bt"));
-          if (d.state === "asleep_cached") {
-            var stAgePill = document.createElement("span");
-            stAgePill.className = "pop-w-pill is-muted";
-            stAgePill.textContent = t(trKey) + " · " + t("wireless_state_asleep_cached", { age: formatCacheAge(d.age_seconds) });
-            badges.appendChild(stAgePill);
-            var cBattPill = document.createElement("span");
-            cBattPill.className = "pop-w-pill is-muted";
-            cBattPill.textContent = bPct + "%" + (d.charging ? " ⚡" : "");
-            badges.appendChild(cBattPill);
-          } else {
-            var bPill = document.createElement("span");
-            bPill.className = "pop-w-pill" +
-              (!d.charging && !isCachedBatt && bPct <= lowThresh ? " is-low" : "") +
-              (isCachedBatt ? " is-muted" : "");
-            bPill.textContent = t(trKey) + " · " + bPct + "%" + (d.charging ? " ⚡" : "");
-            badges.appendChild(bPill);
-          }
-        } else if (d.state === "unsupported_24g") {
-          var uPill = document.createElement("span");
-          uPill.className = "pop-w-pill is-muted";
-          uPill.textContent = t("wireless_tag_24g") + " · " + t("wireless_pop_readonly");
-          badges.appendChild(uPill);
-        } else {
-          var wTrKey = "wireless_tag_" + (d.transport === "2.4g" || d.transport === "24g" ? "24g" : (d.transport || "bt"));
-          var wPill = document.createElement("span");
-          wPill.className = "pop-w-pill is-muted";
-          var wStateText = d.state === "asleep_cached"
-            ? t("wireless_state_asleep_cached", { age: formatCacheAge(d.age_seconds) })
-            : t(d.state === "asleep"
-              ? "wireless_state_asleep"
-              : (d.state === "nearby" ? "wireless_state_nearby" : "wireless_state_connected"));
-          wPill.textContent = t(wTrKey) + " · " + wStateText;
-          badges.appendChild(wPill);
-        }
-
-        main.appendChild(badges);
-        row.appendChild(main);
-
-        if (d.audio_routable && d.id) {
-          var actBtn = document.createElement("button");
-          actBtn.type = "button";
-          actBtn.className = "pop-mini-btn";
-          var actKind = d.is_default_output ? "disconnect" : (d.audio_connected ? "set_output" : "connect");
-          actBtn.textContent = d.is_default_output
-            ? t("wireless_btn_disconnect")
-            : (d.audio_connected ? t("wireless_btn_set_output") : t("wireless_btn_connect"));
-          actBtn.addEventListener("click", function () {
-            runAction({
-              action: "wireless_audio_action",
-              device_id: d.id,
-              audio_action: actKind,
-            }).then(function (res) {
-              if (res && res.ok !== false) {
-                showToast(
-                  t(
-                    actKind === "disconnect"
-                      ? "wireless_audio_disconnected_toast"
-                      : "wireless_audio_switched_toast",
-                    { name: d.name || "" }
-                  )
-                );
-              }
-            });
-          });
-          row.appendChild(actBtn);
-        }
-
-        wListEl.appendChild(row);
-      });
-    }
-
-    /* 5. Focus Timer & Active Eye-Break Strip */
-    var fPhase = focus.state || focus.phase || "idle";
-    var fClock = $("popFocusClock");
-    var fSub = $("popFocusSub");
-    $("popFocusDurChips").hidden = fPhase !== "idle";
-    $("popFocusStartBtn").hidden = fPhase !== "idle";
-    $("popFocusPauseBtn").hidden = fPhase !== "running";
-    $("popFocusResumeBtn").hidden = !(fPhase === "paused_manual" || fPhase === "waiting_resume" || fPhase === "paused_away");
-    $("popFocusStopBtn").hidden = fPhase === "idle";
-
-    document.querySelectorAll("#popFocusDurChips [data-fmin]").forEach(function (b) {
-      b.classList.toggle("active", Number(b.getAttribute("data-fmin")) === focusMin);
-    });
-
-    if (fPhase === "idle") {
-      fClock.hidden = true;
-      fSub.textContent = s.focus_light_enabled
-        ? t("pop_focus_idle_with_ct", { min: focusMin, ct: s.focus_target_ct || 5000 })
-        : t("pop_focus_idle_no_ct", { min: focusMin });
-    } else {
-      fClock.hidden = false;
-      var rem = fPhase === "resting" ? focus.rest_remaining_seconds : focus.remaining_seconds;
-      fClock.textContent = formatClock(rem);
-      var roundNum = Number(focus.cycle_round || 0);
-      var autoCycle = focus.auto_cycle != null ? !!focus.auto_cycle : s.focus_auto_cycle !== false;
-      var fMap = {
-        running: "focus_state_running",
-        paused_away: "focus_state_paused_away",
-        paused_manual: "focus_state_paused_manual",
-        waiting_resume: "focus_state_waiting_resume",
-        resting: "focus_state_resting",
-      };
-      if (fPhase === "running" && autoCycle && roundNum >= 1) {
-        fSub.textContent = t("focus_state_running_round", { n: roundNum });
-      } else if (fPhase === "resting" && autoCycle && roundNum >= 1) {
-        fSub.textContent = t("pop_focus_resting_cycle", { next: roundNum + 1 });
-      } else {
-        fSub.textContent = t(fMap[fPhase] || "focus_state_running");
-      }
     }
 
     var brkResting = !!(brk.enabled && brk.phase === "resting");
@@ -814,7 +577,113 @@
       });
     }
 
-    setTimeout(function () { reportHeight(false); }, 0);
+    /* 5. Card 2 — 随身 (BLE Presence & Lock/Unlock Card) */
+    var hasBleDev = !!(ble.device_uuid || ble.selected_id || ble.backup_device_uuid);
+    var presStage = ble.stage_presence || {};
+    var isNearby = !!(hasBleDev && ble.enabled && !ble.paused && presStage.nearby);
+    var guardWrap = $("popGuardStatusWrap");
+    var guardDot = $("popGuardStatusDot");
+    var guardPill = $("popGuardStatusPill");
+    if (guardWrap) guardWrap.classList.toggle("is-near", isNearby);
+    if (guardDot) guardDot.classList.toggle("is-near", isNearby);
+    if (guardPill) {
+      guardPill.className = "pop-guard-status";
+      if (!hasBleDev) {
+        guardPill.textContent = t("pop_guard_unpaired");
+      } else if (!ble.enabled) {
+        guardPill.textContent = t("splash_ble_off");
+      } else if (ble.paused) {
+        guardPill.textContent = t("splash_ble_paused");
+        guardPill.classList.add("is-paused");
+      } else if (isNearby) {
+        guardPill.textContent = t("splash_ble_near");
+        guardPill.classList.add("is-near");
+      } else {
+        guardPill.textContent = t("splash_ble_away");
+      }
+    }
+
+    var guardSub = $("popGuardSub");
+    if (guardSub) {
+      if (!hasBleDev) {
+        guardSub.textContent = t("pop_guard_unbound_sub");
+      } else {
+        var sessRoleNow = ble.session_device_role || ble.active_device_role || "none";
+        var bleDevName = (sessRoleNow === "backup" && ble.backup_device_uuid)
+          ? (ble.active_device_name || ble.backup_device_name || ble.device_name || "")
+          : (ble.active_device_name || ble.device_name || ble.backup_device_name || "");
+        var subParts = [bleDevName || t("ble_unnamed_device")];
+        if (ble.rssi != null && Number.isFinite(Number(ble.rssi))) {
+          subParts.push(Math.round(Number(ble.rssi)) + " dBm");
+        }
+        if (ble.auto_lock_enabled) {
+          subParts.push(t("splash_lock_delay", { sec: Number(ble.lock_delay || 5) }));
+        }
+        if (subParts.length === 1) {
+          subParts.push(t(ble.enabled ? (ble.paused ? "splash_ble_paused" : "splash_ble_ready") : "splash_ble_off"));
+        }
+        guardSub.textContent = subParts.join(" · ");
+      }
+    }
+
+    var popUnlockBtn = $("popBleUnlockBtn");
+    if (popUnlockBtn) {
+      var unlOn = !!(ble.enabled && ble.auto_unlock_enabled);
+      popUnlockBtn.classList.toggle("active", unlOn);
+      popUnlockBtn.setAttribute("aria-pressed", String(unlOn));
+    }
+    var popLockBtn = $("popBleLockBtn");
+    if (popLockBtn) {
+      var lckOn = !!(ble.enabled && ble.auto_lock_enabled);
+      popLockBtn.classList.toggle("active", lckOn);
+      popLockBtn.setAttribute("aria-pressed", String(lckOn));
+    }
+
+    var pauseBtn = $("popBlePauseBtn");
+    if (pauseBtn) {
+      if (!ble.enabled) {
+        pauseBtn.textContent = t("pop_ble_enable");
+        pauseBtn.classList.remove("active");
+        pauseBtn.setAttribute("aria-pressed", "false");
+      } else if (ble.paused) {
+        pauseBtn.textContent = t("splash_ble_paused");
+        pauseBtn.classList.add("active");
+        pauseBtn.setAttribute("aria-pressed", "true");
+      } else {
+        pauseBtn.textContent = t("pop_ble_pause");
+        pauseBtn.classList.remove("active");
+        pauseBtn.setAttribute("aria-pressed", "false");
+      }
+    }
+
+    /* 6. Card 3 — Auto-Update Bottom Card */
+    var upd = s.update || {};
+    var uState = upd.state || "idle";
+    var updBar = $("popUpdateBar");
+    var updText = $("popUpdateText");
+    var updBtn = $("popUpdateBtn");
+    if (updBar && updText && updBtn) {
+      var showUpd = uState === "ready" || uState === "available" || uState === "downloading";
+      updBar.hidden = !showUpd;
+      if (showUpd) {
+        var latestVer = normalizeVerTag(upd.latest_version) || normalizeVerTag(s.version) || "v2.0.0";
+        var canInst = uState === "ready" && !!upd.can_install;
+        if (uState === "ready") {
+          updText.textContent = t(canInst ? "pop_update_ready" : "pop_update_downloaded", { ver: latestVer });
+        } else if (uState === "downloading") {
+          updText.textContent = t("pop_update_downloading", { ver: latestVer, pct: calcUpdatePercent(upd) });
+        } else {
+          updText.textContent = t("pop_update_available", { ver: latestVer });
+        }
+        updBtn.textContent = t(canInst ? "update_btn_install" : "pop_update_view");
+        updBtn.setAttribute("data-update-mode", canInst ? "install" : "view");
+      }
+    }
+
+    setTimeout(function () {
+      document.documentElement.classList.add("is-ready");
+      reportHeight(false);
+    }, 0);
   }
 
   function bindLiveSlider(opts) {
@@ -863,6 +732,7 @@
       dragging[opts.dragKey] = true;
       dragSeq[opts.dragKey] = (dragSeq[opts.dragKey] || 0) + 1;
       var v = Number(e.target.value);
+      updateSliderFill(el, false);
       opts.onInput(v);
       debounce(opts.debounceKey, 180, function () {
         if (opts.guard && !opts.guard()) {
@@ -879,6 +749,7 @@
       }
       clearTimeout(debounceTimers[opts.debounceKey]);
       var v = Number(e.target.value);
+      updateSliderFill(el, false);
       opts.onInput(v);
       commit(v);
     });
@@ -897,13 +768,31 @@
       },
     });
 
-    /* Console Entry: sticky footer + "⋯" menu (always reachable) */
+    /* Console Entries: Header Brand, Module Headers & More Menu */
+    if ($("popBrandBtn")) {
+      $("popBrandBtn").addEventListener("click", function () {
+        openDashboardTab(null);
+      });
+      $("popBrandBtn").addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          openDashboardTab(null);
+        }
+      });
+    }
     $("moreDashBtn").addEventListener("click", function () {
-      openDashboardTab("lighting");
+      openDashboardTab(null);
     });
-    $("footDashBtn").addEventListener("click", function () {
-      openDashboardTab("lighting");
-    });
+    if ($("popGlowOpenBtn")) {
+      $("popGlowOpenBtn").addEventListener("click", function () {
+        openDashboardTab("lighting");
+      });
+    }
+    if ($("popGuardOpenBtn")) {
+      $("popGuardOpenBtn").addEventListener("click", function () {
+        openDashboardTab("proximity");
+      });
+    }
 
     /* More Menu & Keyboard Navigation */
     $("popMoreBtn").addEventListener("click", function (ev) {
@@ -976,11 +865,6 @@
     $("moreRulesBtn").addEventListener("click", function () {
       openDashboardTab("auto_rules");
     });
-    $("moreBlePauseBtn").addEventListener("click", function () {
-      closeMoreMenu(false);
-      var curPaused = !!(state && state.ble && state.ble.paused);
-      saveConfig({ ble_paused: !curPaused });
-    });
     $("moreBleRoleSwitchBtn").addEventListener("click", function () {
       closeMoreMenu(false);
       var targetRole = this.getAttribute("data-target-role") || "backup";
@@ -1012,7 +896,7 @@
       Client.post("/api/action", { action: "quit_app" }).catch(function () {});
     });
 
-    /* 3 Independent Auto-Lighting Pills */
+    /* Card 1 — Auto-Lighting & Focus Quick Pills */
     $("popAutoPowerBtn").addEventListener("click", function () {
       if (!state) return;
       saveConfig({ auto_enabled: !state.auto_enabled });
@@ -1023,11 +907,36 @@
     });
     $("popAutoRhythmBtn").addEventListener("click", function () {
       if (!state) return;
-      var cur = !!(state.rhythm && state.rhythm.enabled);
+      var cur = state.rhythm && state.rhythm.enabled != null ? !!state.rhythm.enabled : !!state.rhythm_enabled;
       saveConfig({ rhythm_enabled: !cur });
     });
 
-    /* Primary Light Controls */
+    $("popFocusPillBtn").addEventListener("click", function () {
+      if (!state) return;
+      var focus = state.focus || {};
+      var fPhase = focus.state || focus.phase || "idle";
+      if (fPhase === "idle") {
+        runAction({ action: "focus_start", minutes: getFocusTargetMinutes(state) });
+      } else if (fPhase === "running") {
+        runAction({ action: "focus_pause" });
+      } else if (fPhase === "paused_manual" || fPhase === "waiting_resume" || fPhase === "paused_away") {
+        runAction({ action: "focus_resume" });
+      }
+    });
+    $("popFocusStopBtn").addEventListener("click", function () {
+      runAction({ action: "focus_stop" });
+    });
+    $("popRestoreBtn").addEventListener("click", function () {
+      runAction({ action: "restore_lamp_auto" });
+    });
+    $("popBreakSnoozeBtn").addEventListener("click", function () {
+      runAction({ action: "break_snooze", minutes: 5 });
+    });
+    $("popBreakSkipBtn").addEventListener("click", function () {
+      runAction({ action: "break_skip" });
+    });
+
+    /* Card 1 — Primary Light Power & Sliders */
     $("popPowerBtn").addEventListener("click", function () {
       if (!state || !hasPrimaryDevice(state)) return;
       if (state.device_online !== true && !canBlindControl(state)) return;
@@ -1064,68 +973,58 @@
         return !!(state && state.device_online === true && state.last_known_power === true);
       },
       onInput: function (v) {
-        $("popCtVal").textContent = v + " K";
+        $("popCtVal").textContent = v + "K";
       },
       payload: function (v) {
         return { color_temp: v };
       },
     });
 
-    document.querySelectorAll(".pop-scene-btn[data-scene]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        if (!state || state.device_online !== true || state.last_known_power !== true) return;
-        runAction({ action: "apply_scene", scene: b.getAttribute("data-scene") });
-      });
+    /* Card 2 — 随身 (BLE Presence Quick Pills) */
+    $("popBleUnlockBtn").addEventListener("click", function () {
+      if (!state) return;
+      var ble = state.ble || {};
+      if (!ble.enabled) {
+        saveConfig({ ble_enabled: true, ble_paused: false, ble_auto_unlock_enabled: true });
+      } else {
+        saveConfig({ ble_auto_unlock_enabled: !ble.auto_unlock_enabled });
+      }
+    });
+    $("popBleLockBtn").addEventListener("click", function () {
+      if (!state) return;
+      var ble = state.ble || {};
+      if (!ble.enabled) {
+        saveConfig({ ble_enabled: true, ble_paused: false, ble_auto_lock_enabled: true });
+      } else {
+        saveConfig({ ble_auto_lock_enabled: !ble.auto_lock_enabled });
+      }
+    });
+    $("popBlePauseBtn").addEventListener("click", function () {
+      if (!state) return;
+      var ble = state.ble || {};
+      if (!ble.enabled) {
+        saveConfig({ ble_enabled: true, ble_paused: false });
+      } else if (ble.paused) {
+        saveConfig({ ble_paused: false });
+      } else {
+        saveConfig({ ble_paused: true });
+      }
+    });
+    $("popBleLockNowBtn").addEventListener("click", function () {
+      runAction({ action: "ble_lock_now" });
     });
 
-    $("popSyncStateBtn").addEventListener("click", function () {
-      runAction({ action: "sync_state" });
-    });
-    $("popRestoreBtn").addEventListener("click", function () {
-      runAction({ action: "restore_lamp_auto" });
-    });
-    $("popWirelessRefreshBtn").addEventListener("click", function () {
-      runAction({ action: "wireless_refresh" }).then(function (res) {
-        if (res) showToast(t("wireless_refreshed_toast"));
+    /* Card 3 — Popover Auto-Update Bar */
+    if ($("popUpdateBtn")) {
+      $("popUpdateBtn").addEventListener("click", function () {
+        var mode = $("popUpdateBtn").getAttribute("data-update-mode");
+        if (mode === "install") {
+          runAction({ action: "update_install" });
+        } else {
+          openDashboardTab("settings");
+        }
       });
-    });
-    $("popWirelessMoreBtn").addEventListener("click", function () {
-      openDashboardTab("wireless");
-    });
-
-    /* Focus & Break */
-    document.querySelectorAll("#popFocusDurChips [data-fmin]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        var seq = ++focusPickSeq;
-        userPickedFocusMin = true;
-        focusMin = Number(b.getAttribute("data-fmin"));
-        if (state) render(state);
-        saveConfig({ focus_default_minutes: focusMin }).finally(function () {
-          if (seq === focusPickSeq) {
-            userPickedFocusMin = false;
-            if (state) render(state);
-          }
-        });
-      });
-    });
-    $("popFocusStartBtn").addEventListener("click", function () {
-      runAction({ action: "focus_start", minutes: focusMin });
-    });
-    $("popFocusPauseBtn").addEventListener("click", function () {
-      runAction({ action: "focus_pause" });
-    });
-    $("popFocusResumeBtn").addEventListener("click", function () {
-      runAction({ action: "focus_resume" });
-    });
-    $("popFocusStopBtn").addEventListener("click", function () {
-      runAction({ action: "focus_stop" });
-    });
-    $("popBreakSnoozeBtn").addEventListener("click", function () {
-      runAction({ action: "break_snooze", minutes: 5 });
-    });
-    $("popBreakSkipBtn").addEventListener("click", function () {
-      runAction({ action: "break_skip" });
-    });
+    }
 
     if (window.ResizeObserver && $("popRoot")) {
       new ResizeObserver(function () { reportHeight(false); }).observe($("popRoot"));
@@ -1144,4 +1043,15 @@
   setInterval(function () {
     if (!document.hidden && !Client.isBusy() && !isAnyDragging()) fetchState();
   }, 2200);
+  setInterval(function () {
+    var uSt = state && state.update && state.update.state;
+    if (
+      (uSt === "checking" || uSt === "downloading" || uSt === "verifying") &&
+      !document.hidden &&
+      !Client.isBusy() &&
+      !isAnyDragging()
+    ) {
+      fetchState();
+    }
+  }, 1000);
 })();

@@ -7,9 +7,8 @@ Lumi is licensed under the GNU General Public License v3.0 or later
 (`GPL-3.0-or-later`). See the `LICENSE` file in the repository root for the
 full license text.
 
-This `NOTICE` file documents adapted third-party source code, clean-room
-hardware protocol references, runtime/bundled Python and PyObjC dependencies,
-and macOS system frameworks used by Lumi.
+This `NOTICE` file documents adapted third-party source code, runtime/bundled
+Python and PyObjC dependencies, and macOS system frameworks used by Lumi.
 
 --------------------------------------------------------------------------------
 1. Adapted Third-Party Source Code — BLEUnlock (MIT License)
@@ -32,42 +31,16 @@ Adapted and modified files in Lumi:
 3. `native/lumi_ble/appleDeviceNames.swift` — adapted from `appleDeviceNames.swift`
    (extended Apple hardware model identifier table).
 4. `native/lumi_ble/lowlevel.c` — adapted from `lowlevel.c` (display wake/sleep,
-   `SACLockScreenImmediate`, MediaRemote bridge).
+   `SACLockScreenImmediate`, MediaRemote bridge, and non-interactive Keychain
+   interaction toggle helpers).
 5. `native/lumi_ble/lowlevel.h` — adapted from `lowlevel.h` (C bridge declarations
-   plus original Lumi HID++ / Razer USB / HID Battery helper declarations).
+   for display wake/sleep, screen lock, MediaRemote, and Keychain helpers).
 6. `lightbar_proximity/ble_proximity.py` — Python lifecycle, hysteresis, and
    dual lighting/lock-unlock coordinator integrating the native `BLEUnlock`
    state logic into Lumi's single-daemon process.
 
-Original Lumi native source files (`GPL-3.0-or-later`, Copyright (c) 2026 Lumi
-Contributors):
-- `native/lumi_ble/WirelessManager.swift`
-- `native/lumi_ble/wireless_hid_usb.c`
-
 --------------------------------------------------------------------------------
-2. Clean-Room Hardware Protocol References
---------------------------------------------------------------------------------
-
-Lumi implements multi-source wireless peripheral battery reading and Bluetooth
-audio routing via clean-room implementations built exclusively on public macOS
-frameworks (`IOKit`, `IOBluetooth`, `CoreBluetooth`, `CoreAudio`,
-`GameController`, `CryptoKit`) and documented open-source protocol specs. No
-binary code, decompiled logic, private assets, or proprietary resources from
-`AirBuddy.app`, Logitech G HUB, or Razer Synapse are used or distributed.
-
-See `ThirdPartyLicenses/WirelessProtocols/NOTICE.md` for details:
-
-- Logitech HID++ 2.0 (`0x046D`, Vendor Usage Page `0xFF00`):
-  - **Solaar** (`https://github.com/pwr-Solaar/Solaar`) — `GPL-2.0-or-later`
-    Copyright (c) Daniel Pavel and Solaar contributors
-  - **libratbag** (`https://github.com/libratbag/libratbag`) — `MIT`
-    Copyright (c) Red Hat, Inc. and libratbag contributors
-- Razer USB Control Transfers (`0x1532`, Command Class `0x07`, IDs `0x80`/`0x84`):
-  - **OpenRazer** (`https://github.com/openrazer/openrazer`) — `GPL-2.0-or-later`
-    Copyright (c) Terry Cain, Luca Weiss, and OpenRazer contributors
-
---------------------------------------------------------------------------------
-3. Runtime, Transitive & Build Dependencies (Python / PyObjC / Packaging)
+2. Runtime, Transitive & Build Dependencies (Python / PyObjC / Packaging)
 --------------------------------------------------------------------------------
 
 Standalone `Lumi.app` builds bundle license files for these dependencies under
@@ -104,16 +77,15 @@ Transitive / bundled runtime & build-tool dependencies:
 - **Python** (`PSF-2.0`) — Python Software Foundation (`https://www.python.org/`)
 
 --------------------------------------------------------------------------------
-4. macOS Frameworks, Frontend Assets & Trademark Notice
+3. macOS Frameworks, Frontend Assets & Trademark Notice
 --------------------------------------------------------------------------------
 
 - Native code links standard public macOS frameworks (`Cocoa`, `CoreBluetooth`,
-  `IOBluetooth`, `CoreAudio`, `CoreGraphics`, `IOKit`, `GameController`,
-  `Security`, `ServiceManagement`, `ApplicationServices`, `Accelerate`,
-  `CryptoKit`, `SQLite3`).
+  `CoreGraphics`, `IOKit`, `Security`, `LocalAuthentication`,
+  `ServiceManagement`, `ApplicationServices`, `Accelerate`,
+  `UniformTypeIdentifiers`, `SQLite3`).
 - The local web UI (`lightbar_proximity/ui/`) uses zero external CDN scripts,
   fonts, or third-party JavaScript/CSS frameworks.
 - Lumi is an independent open-source project and is not affiliated with,
-  sponsored by, or endorsed by Xiaomi, Mijia, Yeelight, Redmi, Apple, Logitech,
-  Razer, or ROLI. All trademarks and brand names belong to their respective
-  owners.
+  sponsored by, or endorsed by Xiaomi, Mijia, Yeelight, Redmi, Apple, or ROLI.
+  All trademarks and brand names belong to their respective owners.

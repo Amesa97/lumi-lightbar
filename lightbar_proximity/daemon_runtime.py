@@ -52,8 +52,29 @@ class DaemonRuntime:
         return self.state.get("ble_manager")
 
     @property
-    def wireless_coord(self) -> Any:
-        return self.state.get("wireless_coord")
+    def updater(self) -> Any:
+        return self.state.get("updater")
+
+    def get_update_status(self) -> dict[str, Any]:
+        upd = self.updater
+        if upd is not None:
+            return upd.status()
+        return {
+            "state": "idle",
+            "current_version": self.env.__version__,
+            "latest_version": None,
+            "release_notes": "",
+            "release_url": None,
+            "published_at": None,
+            "asset_name": None,
+            "progress": 0.0,
+            "downloaded_bytes": 0,
+            "total_bytes": 0,
+            "error": None,
+            "error_code": None,
+            "checked_at": None,
+            "can_install": False,
+        }
 
     def _tr(self, lang: str, zh: str, en: str) -> str:
         return self.env._tr(lang, zh, en)
@@ -102,22 +123,6 @@ class DaemonRuntime:
         delegate = self.state.get("delegate")
         if delegate is not None:
             self.env.AppHelper.callAfter(delegate._deliver_user_notification, subtitle, body_text)
-
-    def on_wireless_low_battery(self, dev_item: dict[str, Any], pct_val: int) -> None:
-        cur_lang = self.env.resolve_language(self.state["config"].language)
-        dev_name = str(dev_item.get("name") or "Wireless")
-        subtitle = self._tr(cur_lang, "无线设备低电量提醒", "Low Battery Alert")
-        body_text = self._tr(
-            cur_lang,
-            f"{dev_name} 当前电量剩余 {pct_val}%，建议及时充电。",
-            f"{dev_name} is at {pct_val}% battery. Consider charging soon.",
-        )
-        self.send_ble_notification(subtitle, body_text)
-
-    def on_wireless_hud(self, dev_item: dict[str, Any]) -> None:
-        delegate = self.state.get("delegate")
-        if delegate is not None:
-            self.env.AppHelper.callAfter(delegate._show_wireless_hud, dict(dev_item))
 
     def sample_ambient(self, cur_cfg: Any) -> tuple[Optional[float], Optional[float]]:
         now_ts = time.monotonic()
@@ -189,6 +194,8 @@ class DaemonRuntime:
 
         if "bright_lux_threshold" in updates:
             cur_cfg.bright_lux_threshold = round(max(10.0, min(2000.0, float(updates["bright_lux_threshold"]))), 1)
+        if "als_gate_lux" in updates:
+            cur_cfg.als_gate_lux = round(max(10.0, min(2000.0, float(updates["als_gate_lux"]))), 1)
         self._apply_brightness_pair(cur_cfg, updates, "min_brightness", "max_brightness")
         self._apply_brightness_pair(cur_cfg, updates, "display_min_brightness", "display_max_brightness")
         if "display_max_lux" in updates:
@@ -265,6 +272,7 @@ class DaemonRuntime:
             self.engine.clamshell_mode_enabled = bool(cur_cfg.clamshell_mode_enabled)
             self.engine.als_gate_enabled = cur_cfg.als_gate_enabled
             self.engine.bright_lux_threshold = cur_cfg.bright_lux_threshold
+            self.engine.als_gate_lux = cur_cfg.als_gate_lux
             self.engine.block_remote_unlock = cur_cfg.block_remote_unlock
             if (
                 updates.get("clamshell_mode_enabled") is True
@@ -314,8 +322,6 @@ class DaemonRuntime:
         clamshell_off_closed = updates.get("clamshell_mode_enabled") is False and self.env.is_clamshell_closed()
         if self.ble_manager is not None:
             self.ble_manager.apply_config(cur_cfg)
-        if self.wireless_coord is not None:
-            self.wireless_coord.update_config(cur_cfg)
 
         self._sync_runtime_after_config_update(cur_cfg, updates, clamshell_off_closed)
         return cur_cfg
@@ -389,7 +395,7 @@ class DaemonRuntime:
             timer.cancel()
 
     def clear_mijia_bindings(self, clear_device_lists: bool = True) -> Any:
-        """清除米家主灯、灯光组与运行时状态，保留蓝牙解锁、外接屏幕、节律及无线电量设置。"""
+        """清除米家主灯、灯光组与运行时状态，保留蓝牙解锁、外接屏幕与节律设置。"""
         self.cancel_lan_retry()
         with self.lock:
             cur_cfg = replace(self.state["config"])
@@ -1567,8 +1573,8 @@ class DaemonRuntime:
                 seated_now
                 and cur_cfg.block_remote_unlock
                 and not ble_nearby_now
-                and est_lux < cur_cfg.bright_lux_threshold
-                and smoothed < cur_cfg.bright_lux_threshold
+                and est_lux < cur_cfg.als_gate_lux
+                and smoothed < cur_cfg.als_gate_lux
             ):
                 remote_active = self.env.is_remote_session_active()
                 with self.lock:
@@ -1607,7 +1613,7 @@ class DaemonRuntime:
                     "环境变暗自动开灯: 环境光≈%.1f lx (原始 %.1f lx, 阈值 %.0f lx) -> 亮度=%s 色温=%s",
                     smoothed,
                     raw_lux,
-                    cur_cfg.bright_lux_threshold,
+                    cur_cfg.als_gate_lux,
                     target_b,
                     target_ct,
                 )
@@ -1726,16 +1732,6 @@ class DaemonRuntime:
             ):
                 self.schedule_ui_refresh()
         self.maybe_poll_ambient_brightness()
-
-        wireless_interval = max(60.0, float(cur_cfg_loop.wireless_poll_minutes) * 60.0)
-        if (
-            not self.state.get("system_asleep")
-            and not self.engine.display_asleep
-            and (now_loop - float(self.state.get("last_wireless_poll_ts") or 0.0)) >= wireless_interval
-        ):
-            self.state["last_wireless_poll_ts"] = now_loop
-            self.wireless_coord.refresh(force=False)
-            self.schedule_ui_refresh()
 
         # 主灯离线/指令无回执时后台定期复查；若此前因离网未能关掉已开的灯，重连回同网段后自动补关
         pending_away_off = bool(self.state.get("pending_away_off"))

@@ -51,7 +51,6 @@ def _handle_reload(rt: DaemonRuntime, task: dict[str, Any]) -> None:
     new_cfg = rt.env.load_config()
     rt.controller.lang = rt.env.resolve_language(new_cfg.language)
     rt.ble_manager.apply_config(new_cfg)
-    rt.wireless_coord.update_config(new_cfg)
     with rt.lock:
         rt.state["config"] = new_cfg
         rt.state["manual_brightness_override"] = False
@@ -63,6 +62,7 @@ def _handle_reload(rt: DaemonRuntime, task: dict[str, Any]) -> None:
         rt.engine.cooldown_seconds = new_cfg.cooldown_seconds
         rt.engine.als_gate_enabled = new_cfg.als_gate_enabled
         rt.engine.bright_lux_threshold = new_cfg.bright_lux_threshold
+        rt.engine.als_gate_lux = new_cfg.als_gate_lux
         rt.engine.block_remote_unlock = new_cfg.block_remote_unlock
         rt.engine.remote_intruded_rssi_threshold = new_cfg.remote_intruded_rssi_threshold
         rt.engine.reset_ambient_dark_streak()
@@ -82,7 +82,6 @@ def _handle_refresh_ui_live(rt: DaemonRuntime, task: dict[str, Any]) -> None:
     with rt.lock:
         rt.state["remote_active_cached"] = remote_now
         rt.state["last_remote_check_ts"] = time.monotonic()
-    rt.wireless_coord.get_state(refresh_if_stale_sec=20.0)
     rt.schedule_ui_refresh()
 
 
@@ -112,7 +111,7 @@ def _handle_sample_lux(rt: DaemonRuntime, task: dict[str, Any]) -> None:
     would_turn_on = (
         True
         if (not cur_cfg.als_gate_enabled or est_lux is None)
-        else (est_lux < cur_cfg.bright_lux_threshold)
+        else (est_lux < cur_cfg.als_gate_lux)
     )
     with rt.lock:
         snap = {
@@ -123,6 +122,7 @@ def _handle_sample_lux(rt: DaemonRuntime, task: dict[str, Any]) -> None:
             "raw_lux": raw_lux,
             "ambient_lux": est_lux,
             "bright_lux_threshold": cur_cfg.bright_lux_threshold,
+            "als_gate_lux": cur_cfg.als_gate_lux,
             "als_gate_enabled": cur_cfg.als_gate_enabled,
             "auto_brightness_enabled": cur_cfg.auto_brightness_enabled,
             "would_auto_turn_on": would_turn_on,
@@ -499,7 +499,7 @@ def _handle_toggle_als_gate(rt: DaemonRuntime, task: dict[str, Any]) -> None:
     cur_cfg = rt.apply_config_updates({"als_gate_enabled": not rt.state["config"].als_gate_enabled})
     with rt.lock:
         rt.engine.last_event_summary = (
-            f"已开启强光免开灯 (≥{int(round(cur_cfg.bright_lux_threshold))} lx)"
+            f"已开启强光免开灯 (≥{int(round(cur_cfg.als_gate_lux))} lx)"
             if cur_cfg.als_gate_enabled
             else "已关闭环境光开灯门槛"
         )
@@ -794,7 +794,7 @@ def _handle_lan_wake_retry(rt: DaemonRuntime, task: dict[str, Any]) -> None:
         als_blocked = (
             cur_cfg.als_gate_enabled
             and est_lux is not None
-            and est_lux >= cur_cfg.bright_lux_threshold
+            and est_lux >= cur_cfg.als_gate_lux
         )
         remote_blocked = (
             cur_cfg.block_remote_unlock
@@ -902,7 +902,7 @@ def _handle_set_threshold_from_current_lux(rt: DaemonRuntime, task: dict[str, An
     _, est_lux = rt.sample_ambient(cur_cfg)
     if est_lux is not None:
         new_threshold = max(15.0, float(round(est_lux)))
-        rt.apply_config_updates({"bright_lux_threshold": new_threshold})
+        rt.apply_config_updates({"als_gate_lux": new_threshold})
         with rt.lock:
             rt.engine.last_event_summary = f"已设开灯门槛为 {int(round(new_threshold))} lx"
             rt.state["last_event_time"] = datetime.now().strftime("%H:%M:%S")
@@ -999,6 +999,7 @@ def _handle_set_config(rt: DaemonRuntime, task: dict[str, Any]) -> None:
                 "off_on_lock_sleep": cur_cfg.off_on_lock_sleep,
                 "ui_theme": cur_cfg.ui_theme,
                 "als_gate_enabled": cur_cfg.als_gate_enabled,
+                "als_gate_lux": cur_cfg.als_gate_lux,
                 "bright_lux_threshold": cur_cfg.bright_lux_threshold,
                 "auto_brightness_enabled": cur_cfg.auto_brightness_enabled,
                 "block_remote_unlock": cur_cfg.block_remote_unlock,
@@ -1014,11 +1015,7 @@ def _handle_set_config(rt: DaemonRuntime, task: dict[str, Any]) -> None:
                 "break_enabled": cur_cfg.break_enabled,
                 "focus_auto_cycle": cur_cfg.focus_auto_cycle,
                 "rhythm_enabled": cur_cfg.rhythm_enabled,
-                "menubar_show_min_battery": cur_cfg.menubar_show_min_battery,
-                "wireless_hud_enabled": cur_cfg.wireless_hud_enabled,
-                "wireless_low_battery_enabled": cur_cfg.wireless_low_battery_enabled,
-                "wireless_low_battery_threshold": cur_cfg.wireless_low_battery_threshold,
-                "wireless_poll_minutes": cur_cfg.wireless_poll_minutes,
+                "auto_update_enabled": cur_cfg.auto_update_enabled,
             },
         )
     rt.schedule_ui_refresh()
