@@ -338,7 +338,7 @@ class MockLumiBackend:
             self.mock_latest_release: dict[str, Any] | None = None
             self.update_state: dict[str, Any] = {
                 "state": "idle",
-                "current_version": "2.1.0",
+                "current_version": "2.1.1",
                 "latest_version": None,
                 "release_notes": "",
                 "release_url": None,
@@ -455,7 +455,7 @@ class MockLumiBackend:
 
     def _build_update_snapshot(self) -> dict[str, Any]:
         snap = copy.deepcopy(self.update_state)
-        snap.setdefault("current_version", "2.1.0")
+        snap.setdefault("current_version", "2.1.1")
         snap["can_install"] = bool(snap.get("state") == "ready" and snap.get("can_install"))
         return snap
 
@@ -567,7 +567,7 @@ class MockLumiBackend:
             return {
                 "ok": True,
                 "app_name": "Lumi",
-                "version": "2.1.0",
+                "version": "2.1.1",
                 "language": self.cfg.language,
                 "resolved_language": lang,
                 "ui_theme": self.cfg.ui_theme,
@@ -1402,7 +1402,7 @@ class MockLumiBackend:
 
         if act == "update_check":
             now_ts = round(time.time(), 2)
-            cur_ver = str(self.update_state.get("current_version") or "2.1.0")
+            cur_ver = str(self.update_state.get("current_version") or "2.1.1")
             rel = self.mock_latest_release
             self.update_state["checked_at"] = now_ts
             self.update_state["error"] = None
@@ -1494,7 +1494,7 @@ class MockLumiBackend:
         if act == "update_download":
             cur_st = self.update_state.get("state")
             latest_ver = self.update_state.get("latest_version")
-            cur_ver = str(self.update_state.get("current_version") or "2.1.0")
+            cur_ver = str(self.update_state.get("current_version") or "2.1.1")
             if cur_st == "ready":
                 return {
                     "ok": True,

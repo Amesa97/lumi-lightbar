@@ -602,7 +602,7 @@
       min_bright: "Min Brightness",
       max_bright: "Max Brightness",
       max_lux: "Peak Ambient Lux",
-      bright_threshold: "Lux for minimum brightness",
+      bright_threshold: "Min-Bright Lux",
       saved_toast: "Saved",
       group_saved_toast: "Desk group updated",
       primary_bound_toast: "Primary light updated",

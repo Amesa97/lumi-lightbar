@@ -872,7 +872,7 @@ function createDomTestHarness(htmlRel, jsRel, fetchHandler) {
 function makeBaseState(overrides = {}) {
   return Object.assign({
     ok: true,
-    version: '2.1.0',
+    version: '2.1.1',
     language: 'zh',
     resolved_language: 'zh',
     ui_theme: 'light',
@@ -910,7 +910,7 @@ function makeBaseState(overrides = {}) {
     auto_update_enabled: true,
     update: {
       state: 'idle',
-      current_version: '2.1.0',
+      current_version: '2.1.1',
       latest_version: null,
       release_notes: '',
       release_url: null,
@@ -1989,7 +1989,7 @@ test('v2.0 Popover two-gradient-card (光感 / 随身): #popGlowOpenBtn, #popGua
 
 test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) and Popover (#popUpdateBar)', async () => {
   const appState = makeBaseState({
-    version: '2.1.0',
+    version: '2.1.1',
     auto_update_enabled: true,
   });
   const appActions = [];
@@ -2037,7 +2037,7 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
   await appH.flushMicrotasks();
 
   // 1. Initial idle state
-  assert.equal(appH.doc.getElementById('aboutVersionTag').textContent, 'v2.1.0');
+  assert.equal(appH.doc.getElementById('aboutVersionTag').textContent, 'v2.1.1');
   assert.equal(appH.doc.getElementById('footUpdateBadge').hidden, true);
   assert.equal(appH.doc.getElementById('updateProgressWrap').hidden, true);
   assert.equal(appH.doc.getElementById('updateNotesBox').hidden, true);
@@ -2124,7 +2124,7 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
   assert.equal(appH.doc.getElementById('updateActionBtn').disabled, false);
 
   // 7. Popover #popUpdateBar visibility & actions across update states
-  const popState = makeBaseState({ version: '2.1.0' });
+  const popState = makeBaseState({ version: '2.1.1' });
   const popActions = [];
   const popH = createDomTestHarness('popover.html', 'popover.js', async (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : null;

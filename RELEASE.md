@@ -1,3 +1,7 @@
+# Lumi 2.1.1
+
+Patch release fixing **English `#moduleSeg` (`Light` / `Presence`) 50/50 CSS Grid thumb containment** (`grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)` with `min-width: 0` so `"● Presence"` stays symmetrically centered inside `.module-seg-thumb`), widening the **Desktop Console sidebar to a clean single-line `200px` track** (eliminating English wrapping across `Focus & Rhythm`, `Lamps & Display`, `Running in background`, `.foot-ver-row`, `.sec-menu-title` summaries, and Popover `#popMoreMenu` items while preserving `760×620` compact balance), aligning the **3-column dimming curve sliders** (`Min-Bright Lux` + `.three-col-sliders { align-items: end }`), and adding **geometric `getBoundingClientRect()` E2E containment regression checks** (`assertModuleSegContainment` in `tests/e2e/tier3_matrix.test.mjs`). See [CHANGELOG.md](CHANGELOG.md).
+
 # Lumi 2.1.0
 
 Streamlined UX & configuration release consolidating **`随身 (Presence)` into a single clean page (`随身锁屏`)** (primary device selector, 3-state control, 4 balanced arrival/departure core switches, and smart-collapsing `✓ 已就绪` permissions & live diagnostics), introducing **11 collapsed-by-default secondary menus (`.sec-menu` / `.sec-card`)** with live 1-line summaries across Focus, Break, Rhythm, Devices, and Presence, **pruning 10 redundant/legacy UI options with automatic backend healing** (`_normalize_pruned_config_fields`: automatic 5m away lock guard tied to `ble_auto_lock_enabled`, `-85 dBm` BLE scan threshold, direct native lock, and automatic DDC-to-Gamma display fallback), and polishing the **full-width bottom `打开完整面板 →` (`#footDashBtn`) in Menu Bar Popover**, **compact external display Desk card with direct ambient-follow switch (`#homeDisplayAutoSwitch`)**, and **centered non-overflowing localized Focus duration presets (`#focusPresetRow`)**. See [CHANGELOG.md](CHANGELOG.md).
@@ -76,7 +80,7 @@ Standalone native Bluetooth proximity & Mac lock/unlock (`Proximity & Unlock` / 
 
 ## Quick Setup for Proximity & Unlock
 
-1. Install and launch **`Lumi.app` (`2.1.0`)**.
+1. Install and launch **`Lumi.app` (`2.1.1`)**.
 2. Open Lumi Console → **随身 (`Presence`)**:
    - Choose your iPhone, Apple Watch, or BLE device directly from the **Primary Device (`主设备`)** dropdown menu (nearby devices are scanned automatically and sorted strongest-signal first; expand **Backup Device** if you carry both a phone and a watch).
    - Enable any combination of **Wake Display (`靠近时唤醒屏幕`)**, **Auto-Unlock (`靠近时自动解锁`)**, **Auto-Lock (`离开时自动锁屏`)**, and **Desk Light Sync (`靠近开灯，离开关灯`)** (plus **Turn Off Display After Lock** or **Pause Media** under *More Lock Actions*).
@@ -127,7 +131,7 @@ python3.11 -m venv .build-venv
 LIGHTBAR_TARGET_ARCH=arm64 LIGHTBAR_BUILD_PYTHON="$PWD/.build-venv/bin/python" bash scripts/package_release.sh
 ```
 
-Output artifact is written to `dist/Lumi-2.1.0-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
+Output artifact is written to `dist/Lumi-2.1.1-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
 
 ### macOS Gatekeeper Note (Unnotarized Community Builds) / 首次打开与 Gatekeeper 说明
 

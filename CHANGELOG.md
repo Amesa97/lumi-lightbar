@@ -1,3 +1,14 @@
+## [2.1.1] - 2026-12-29
+
+- **英文板块分段胶囊 `#moduleSeg` 50/50 网格对齐修复（English `#moduleSeg` 50/50 Grid Containment Fix）**：
+  - 将 `.module-seg` 轨道由默认受 `min-content` 撑宽的 `1fr 1fr` 改为严格等宽 `grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)`，并为 `.module-seg-btn` 补充 `min-width: 0; white-space: nowrap; gap: 5px; padding: 6px 4px` 与 `.module-dot { flex-shrink: 0 }`，彻底消除英文模式下 `"● Presence"` 因最小内容宽度大于 `"● Light"` 而导致圆点越过白色滑块（`.module-seg-thumb`）左缘的问题。
+- **`200px` 侧边栏单行排版与多视图英文细节打磨（Single-Line `200px` Sidebar & English Layout Polish）**：
+  - 将控制台侧边栏轨道拓宽至 `200px`（搭配 `@media (max-width: 820px)` 紧凑窗口 `.workspace` 留白平衡），确保英文导航项（`Focus & Rhythm`、`Lamps & Display`）、后台运行状态胶囊（`#daemonStatusPill` `Running in background`）及底部版本与更新徽标行（`.foot-ver-row`）保持单行不折行；同步加固二级折叠菜单标题（`.sec-menu-title` `flex-shrink: 0; white-space: nowrap`）与菜单栏小面板 `⋯` 菜单项（`#popMoreMenu` `.pop-menu-item` `white-space: nowrap`）防挤压换行。
+- **调光曲线三列滑条对齐（Aligned 3-Column Dimming Curve Sliders）**：
+  - 将英文最低亮度照度阈值文案 `en.bright_threshold` 精简对齐为 `Min-Bright Lux`（与 `Min Brightness` / `Max Brightness` / `Peak Ambient Lux` 保持统一单行标题风格），并为 `.three-col-sliders` 增加 `align-items: end` 确保三列滑条轨道水平严格对齐。
+- **几何包含关系 E2E 回归校验（Geometric E2E Containment Regression Checks）**：
+  - 在 `tests/e2e/tier3_matrix.test.mjs` 新增 `assertModuleSegContainment`，覆盖 `956×784` 与 `760×620` 视口下的中/英文与浅/深色矩阵，对 `Light` 与 `Presence` 激活态滑块、圆点及文本的像素级包含边距与侧边栏单行高度做自动化回归断言。
+
 ## [2.1.0] - 2026-12-29
 
 - **单页化 `随身 (Presence)` 整合与智能折叠（Single-Page Presence Consolidation & Smart Collapse）**：

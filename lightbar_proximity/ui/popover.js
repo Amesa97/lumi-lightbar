@@ -666,7 +666,7 @@
       var showUpd = uState === "ready" || uState === "available" || uState === "downloading";
       updBar.hidden = !showUpd;
       if (showUpd) {
-        var latestVer = normalizeVerTag(upd.latest_version) || normalizeVerTag(s.version) || "v2.1.0";
+        var latestVer = normalizeVerTag(upd.latest_version) || normalizeVerTag(s.version) || "v2.1.1";
         var canInst = uState === "ready" && !!upd.can_install;
         if (uState === "ready") {
           updText.textContent = t(canInst ? "pop_update_ready" : "pop_update_downloaded", { ver: latestVer });

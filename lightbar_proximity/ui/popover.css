@@ -193,6 +193,7 @@ html[data-theme="dark"] .lumi-halo-mark {
   top: calc(100% + 5px);
   right: 0;
   min-width: 192px;
+  max-width: calc(100vw - 20px);
   padding: 5px;
   border-radius: 11px;
   background: var(--menu-bg);
@@ -211,6 +212,7 @@ html[data-theme="dark"] .lumi-halo-mark {
   background: transparent;
   color: var(--text);
   font-size: 12.2px;
+  white-space: nowrap;
   text-align: left;
   cursor: pointer;
   transition: background-color 0.14s ease;

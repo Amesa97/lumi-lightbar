@@ -126,7 +126,7 @@ summary:focus-visible {
 .app-window {
   position: relative;
   display: grid;
-  grid-template-columns: 172px minmax(0, 1fr);
+  grid-template-columns: 200px minmax(0, 1fr);
   height: 100vh;
   width: 100vw;
   background: var(--bg);
@@ -135,7 +135,7 @@ summary:focus-visible {
 .sidebar {
   display: flex;
   flex-direction: column;
-  padding: 46px 12px 16px;
+  padding: 46px 11px 16px;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--border);
 }
@@ -226,8 +226,9 @@ html[data-theme="dark"] .lumi-halo-mark {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 11px;
+  padding: 4px 9px;
   font-size: 12px;
+  white-space: nowrap;
   color: var(--text-muted);
 }
 
@@ -384,6 +385,7 @@ html[data-theme="dark"] .lumi-halo-mark {
 .three-col-sliders {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
   gap: 12px;
 }
 
@@ -1262,6 +1264,8 @@ html[data-theme="dark"] .rhythm-chip {
 .sec-menu-title {
   margin-right: auto;
   min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
@@ -1273,6 +1277,7 @@ html[data-theme="dark"] .rhythm-chip {
 }
 
 .sec-menu-meta {
+  min-width: 0;
   font-size: 12px;
   color: var(--text-muted);
   white-space: nowrap;
@@ -2133,6 +2138,9 @@ html[data-theme="dark"] .toast.is-error {
 .ml-xs { margin-left: 6px; }
 
 @media (max-width: 820px) {
+  .workspace {
+    padding: 46px 22px 24px;
+  }
   .desk-grid.has-display,
   .two-col-grid,
   .primary-picker-grid,
@@ -2288,7 +2296,7 @@ html[data-theme="dark"] .app-window[data-module="guard"] {
 .module-seg {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   margin: 0 0 14px;
   padding: 3px;
   border-radius: 10px;
@@ -2318,17 +2326,19 @@ html[data-theme="dark"] .app-window[data-module="guard"] {
 .module-seg-btn {
   position: relative;
   z-index: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 6px 0;
+  gap: 5px;
+  padding: 6px 4px;
   border: 0;
   border-radius: 8px;
   background: none;
   color: rgba(255, 255, 255, 0.78);
   font-size: 12.5px;
   font-weight: 650;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -2341,6 +2351,7 @@ html[data-theme="dark"] .app-window[data-module="guard"] {
   height: 7px;
   border-radius: 50%;
   background: var(--glow-1);
+  flex-shrink: 0;
 }
 
 .module-seg-btn[data-module="guard"] .module-dot {
@@ -2352,8 +2363,8 @@ html[data-theme="dark"] .app-window[data-module="guard"] {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 6px;
-  padding: 0 7px;
+  gap: 4px;
+  padding: 0 3px;
 }
 
 .foot-ver {
@@ -2362,6 +2373,7 @@ html[data-theme="dark"] .app-window[data-module="guard"] {
   background: none;
   color: rgba(255, 255, 255, 0.68);
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -2370,7 +2382,7 @@ html[data-theme="dark"] .app-window[data-module="guard"] {
 }
 
 .foot-update-badge {
-  padding: 2px 8px;
+  padding: 2px 7px;
   border: 0;
   border-radius: 999px;
   background: #FFFFFF;

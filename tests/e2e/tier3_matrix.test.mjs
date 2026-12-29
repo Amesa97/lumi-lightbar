@@ -27,6 +27,67 @@ function parseAlpha(rgbaStr) {
   return m[1] !== undefined ? Number(m[1]) : 1;
 }
 
+async function assertModuleSegContainment(page, expectedMod, label) {
+  await page.waitFor(
+    `document.getElementById("appWindow")?.getAttribute("data-module") === ${JSON.stringify(expectedMod)} && (document.querySelector(".module-seg-thumb")?.getAnimations?.() || []).every((a) => a.playState === "finished")`,
+    { timeoutMs: 3000, label: `moduleSeg thumb settled (${expectedMod})` },
+  );
+  const geom = await page.evaluate(`(() => {
+    const pick = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+    };
+    const thumb = document.querySelector(".module-seg-thumb");
+    const glowBtn = document.querySelector('.module-seg-btn[data-module="glow"]');
+    const guardBtn = document.querySelector('.module-seg-btn[data-module="guard"]');
+    const activeBtn = ${JSON.stringify(expectedMod)} === "guard" ? guardBtn : glowBtn;
+    const inactiveBtn = ${JSON.stringify(expectedMod)} === "guard" ? glowBtn : guardBtn;
+    return {
+      thumb: pick(thumb),
+      glowBtn: pick(glowBtn),
+      guardBtn: pick(guardBtn),
+      activeBtn: pick(activeBtn),
+      dot: pick(activeBtn.querySelector(".module-dot")),
+      label: pick(activeBtn.querySelector("[data-i18n]")),
+      inactiveDot: pick(inactiveBtn.querySelector(".module-dot")),
+      inactiveLabel: pick(inactiveBtn.querySelector("[data-i18n]")),
+      navHeights: [...document.querySelectorAll(".nav-btn")]
+        .filter((b) => !b.hidden)
+        .map((b) => ({ id: b.id, height: b.getBoundingClientRect().height })),
+      daemonHeight: document.getElementById("daemonStatusPill").getBoundingClientRect().height,
+    };
+  })()`);
+
+  assert.ok(
+    Math.abs(geom.glowBtn.width - geom.guardBtn.width) <= 1,
+    `${label}: #moduleSeg columns must be equal 50%/50% width, got glow=${geom.glowBtn.width} guard=${geom.guardBtn.width}`,
+  );
+  assert.ok(
+    Math.abs(geom.activeBtn.left - geom.thumb.left) <= 1 &&
+      Math.abs(geom.activeBtn.right - geom.thumb.right) <= 1,
+    `${label}: active .module-seg-btn[${expectedMod}] track (${geom.activeBtn.left}..${geom.activeBtn.right}) must align with .module-seg-thumb (${geom.thumb.left}..${geom.thumb.right})`,
+  );
+  assert.ok(
+    geom.dot.left >= geom.thumb.left + 4 && geom.label.right <= geom.thumb.right - 4,
+    `${label}: .module-seg-btn[${expectedMod}] dot/label (${geom.dot.left}..${geom.label.right}) must sit inside .module-seg-thumb (${geom.thumb.left}..${geom.thumb.right}) with >=4px horizontal padding`,
+  );
+  if (expectedMod === "glow") {
+    assert.ok(
+      geom.inactiveDot.left >= geom.thumb.right + 4,
+      `${label}: inactive guard dot (${geom.inactiveDot.left}) encroaches on glow thumb (${geom.thumb.right})`,
+    );
+  } else {
+    assert.ok(
+      geom.inactiveLabel.right <= geom.thumb.left - 4,
+      `${label}: inactive glow label (${geom.inactiveLabel.right}) encroaches on guard thumb (${geom.thumb.left})`,
+    );
+  }
+  for (const nav of geom.navHeights) {
+    assert.ok(nav.height <= 44, `${label}: sidebar ${nav.id} wrapped onto multiple lines (height=${nav.height})`);
+  }
+  assert.ok(geom.daemonHeight <= 32, `${label}: #daemonStatusPill wrapped onto multiple lines (height=${geom.daemonHeight})`);
+}
+
 describe(
   "Tier 3: Cross-Feature & Layout Matrix (T3-01..T3-21)",
   { skip: !chrome.available ? chrome.skipReason : false },
@@ -114,6 +175,11 @@ describe(
           for (const tab of DASHBOARD_TABS) {
             await gotoTab(page, tab);
             await page.waitFor(`document.getElementById("tab-${tab}").classList.contains("active")`);
+            if (tab === "lighting") {
+              await assertModuleSegContainment(page, "glow", `${tid} ${tab} glow`);
+            } else if (tab === "proximity") {
+              await assertModuleSegContainment(page, "guard", `${tid} ${tab} guard`);
+            }
             await assertI18nIntegrity(page, lang, `${tid} ${tab}`);
             await assertNoHorizontalOverflow(page, `${tid} ${tab}`);
             await assertNoTextClipping(page, `${tid} ${tab}`);
@@ -171,6 +237,11 @@ describe(
           for (const tab of DASHBOARD_TABS) {
             await gotoTab(page, tab);
             await page.waitFor(`document.getElementById("tab-${tab}").classList.contains("active")`);
+            if (tab === "lighting") {
+              await assertModuleSegContainment(page, "glow", `${tid} ${tab} glow`);
+            } else if (tab === "proximity") {
+              await assertModuleSegContainment(page, "guard", `${tid} ${tab} guard`);
+            }
             await assertI18nIntegrity(page, lang, `${tid} ${tab}`);
             await assertNoHorizontalOverflow(page, `${tid} ${tab}`);
             await assertNoTextClipping(page, `${tid} ${tab}`);

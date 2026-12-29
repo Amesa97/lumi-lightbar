@@ -467,7 +467,7 @@ class AutoUpdateDaemonApiTests(_DaemonHarnessMixin, unittest.TestCase):
         upd = MagicMock()
         base_status = {
             "state": "idle",
-            "current_version": "2.1.0",
+            "current_version": "2.1.1",
             "latest_version": None,
             "release_notes": "",
             "release_url": None,
