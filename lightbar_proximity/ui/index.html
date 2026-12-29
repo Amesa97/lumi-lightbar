@@ -95,16 +95,8 @@
             <path d="M6.3 6.3a5.2 5.2 0 0 0 0 7.4M13.7 6.3a5.2 5.2 0 0 1 0 7.4"/>
             <path d="M3.8 3.8a8.8 8.8 0 0 0 0 12.4M16.2 3.8a8.8 8.8 0 0 1 0 12.4"/>
           </svg>
-          <span data-i18n="nav_tab_proximity">设备与动作</span>
+          <span data-i18n="nav_tab_proximity">随身锁屏</span>
         </button>
-
-        <button type="button" class="nav-btn" role="tab" aria-selected="false" id="navBtnProximityAdv" data-tab="proximityAdv" data-module="guard">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2.5 10h3l2-5 3.5 10 2-5h4.5"/>
-          </svg>
-          <span data-i18n="nav_tab_proximity_adv">诊断与阈值</span>
-        </button>
-
       </nav>
 
       <div class="sidebar-foot">
@@ -130,7 +122,7 @@
 
     <!-- Main Scrollable Content Area -->
     <main class="workspace">
-      <!-- ==================== TAB 1: 桌面 (Desk) ==================== -->
+      <!-- ==================== TAB 1: 光感 · 桌面 ==================== -->
       <section class="tab-panel active" id="tab-lighting" role="tabpanel" aria-labelledby="navBtnLighting">
         <header class="page-header">
           <div class="page-heading">
@@ -158,7 +150,7 @@
           <button type="button" class="btn btn-subtle btn-sm" id="bannerActionBtn" data-no-busy="true"></button>
         </div>
 
-        <!-- Primary Light Card (Clean typography & full-length sliders, no monitor illustration) -->
+        <!-- Primary Light Card -->
         <article class="card primary-lamp-card" id="primaryLightCard">
           <div class="lamp-card-head">
             <div class="lamp-title-group">
@@ -208,13 +200,6 @@
                 <button type="button" class="scene-btn" id="sceneWorkBtn" data-scene="work" data-i18n="scene_work">工作光</button>
                 <button type="button" class="scene-btn" id="sceneRestBtn" data-scene="rest" data-i18n="scene_rest">放松</button>
               </div>
-              <details class="hw-mode-details" id="lampModeDetails" hidden>
-                <summary class="hw-mode-summary">
-                  <span data-i18n="scene_hw_presets">灯具原生模式</span>
-                  <span class="meta-subtle" id="lampModeCurrentBadge"></span>
-                </summary>
-                <div class="hw-mode-pills" id="lampModeGrid"></div>
-              </details>
             </div>
           </div>
 
@@ -242,7 +227,7 @@
                 <h2 class="card-title" id="homeDisplayTitle" data-i18n="ext_display">外接显示器</h2>
                 <span class="meta-subtle" id="homeDisplayCapBadge"></span>
               </div>
-              <button type="button" class="icon-link-btn" id="goDisplayTabBtn" data-i18n-title="ext_display" title="外接显示器">
+              <button type="button" class="icon-link-btn" id="goDisplayTabBtn" data-no-busy="true" data-i18n-title="curve_card_title" title="环境光亮度曲线">
                 <span aria-hidden="true">›</span>
               </button>
             </div>
@@ -255,13 +240,22 @@
               <input type="range" class="lumi-slider slider-display" id="homeDisplayBrightSlider" data-no-busy="true" min="0" max="100" value="65">
             </div>
 
-            <div class="card-status-foot">
-              <span class="status-note" id="homeDisplayModeNote" data-i18n="display_auto_following">跟随环境光</span>
-              <button type="button" class="text-action-btn" id="homeDisplayRestoreBtn" hidden data-i18n="restore_auto_btn">恢复自动</button>
+            <div class="display-auto-row">
+              <div class="display-auto-copy">
+                <div class="rule-title" data-i18n="display_auto_switch_title">跟随环境光调节亮度</div>
+                <div class="display-auto-status">
+                  <span class="status-note" id="homeDisplayModeNote" data-i18n="display_auto_following">跟随环境光</span>
+                  <button type="button" class="text-action-btn" id="homeDisplayRestoreBtn" hidden data-i18n="restore_auto_btn">恢复自动</button>
+                </div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="homeDisplayAutoSwitch">
+                <span class="switch-ui"></span>
+              </label>
             </div>
           </article>
 
-          <!-- Redesigned Auto Lighting Card: 3 Direct Independent Switches + Fine-Tuning Drawer Trigger -->
+          <!-- Auto Lighting Card: 3 Direct Independent Switches + Rules & Curves Entry -->
           <article class="card desk-sub-card auto-lighting-card" id="autoLightingCard">
             <div class="sub-card-head">
               <h2 class="card-title" data-i18n="auto_card_title">自动照明</h2>
@@ -333,58 +327,56 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 2: 专注 (Focus, Break & Rhythm) ==================== -->
+      <!-- ==================== TAB 2: 光感 · 专注与节律 ==================== -->
       <section class="tab-panel" id="tab-rhythm" role="tabpanel" aria-labelledby="navBtnRhythm">
         <header class="page-header">
           <div class="page-heading">
             <h1 data-i18n="focus_page_title">专注与节律</h1>
-            <p class="page-sub" data-i18n="focus_page_sub">在座无声计时、护眼暖光提醒与全天色温曲线。</p>
+            <p class="page-sub" data-i18n="focus_page_sub">专注计时、护眼提醒和全天色温。</p>
           </div>
           <span class="meta-tag" id="focusPresenceBadge">—</span>
         </header>
 
         <div class="stack-cards">
-          <!-- Lumi Focus：全宽横向卡片（左主控区 + 右侧规则区），与下方昼夜节律卡片一致 -->
-          <article class="card wellness-card" id="focusMainCard">
+          <!-- 1. 专注计时：单列居中主控区 + 默认收起的二次菜单 -->
+          <article class="card" id="focusMainCard">
             <div class="card-head-split">
               <div>
                 <h2 class="card-title" data-i18n="focus_card_title">专注计时</h2>
-                <p class="card-sub" data-i18n="focus_card_sub">仅在真实在座时走表，阅读思考不碰键鼠不断流，起身离开自动暂停</p>
+                <p class="card-sub" data-i18n="focus_card_sub">只在你坐在桌前时计时，起身离开自动暂停</p>
               </div>
             </div>
 
-            <div class="wellness-split">
-              <div class="wellness-main">
-                <div class="focus-hero-box">
-                  <div class="focus-clock" id="focusClockVal">25:00</div>
-                  <div class="focus-phase-text" id="focusStateLabel" data-i18n="focus_state_idle">准备开始专注</div>
-                  <div class="chip-row center-chips" id="focusPresetRow">
-                    <button type="button" class="chip-btn active" data-focus-min="25" data-dur-sec="1500">25m</button>
-                    <button type="button" class="chip-btn" data-focus-min="45" data-dur-sec="2700">45m</button>
-                    <button type="button" class="chip-btn" data-focus-min="60" data-dur-sec="3600">60m</button>
-                    <button type="button" class="chip-btn" data-focus-min="90" data-dur-sec="5400">90m</button>
-                    <input type="number" id="focusCustomMinInput" class="inline-num-input" data-no-busy="true" min="5" max="240" step="5" inputmode="numeric" data-i18n-placeholder="focus_custom_placeholder" placeholder="分钟">
-                  </div>
-                  <div class="focus-btn-row">
-                    <button type="button" class="btn btn-primary" id="focusStartBtn" data-no-busy="true" data-i18n="focus_start_btn">开始专注</button>
-                    <button type="button" class="btn btn-subtle" id="focusPauseBtn" hidden data-i18n="focus_pause_btn">暂停</button>
-                    <button type="button" class="btn btn-primary" id="focusResumeBtn" hidden data-i18n="focus_resume_btn">继续专注</button>
-                    <button type="button" class="btn btn-subtle" id="focusStopBtn" hidden data-i18n="focus_stop_btn">结束</button>
-                  </div>
-                  <div class="meta-subtle" id="focusStatsLine"></div>
-                </div>
+            <div class="focus-hero-box">
+              <div class="focus-clock" id="focusClockVal">25:00</div>
+              <div class="focus-phase-text" id="focusStateLabel" data-i18n="focus_state_idle">准备开始专注</div>
+              <div class="chip-row center-chips" id="focusPresetRow">
+                <button type="button" class="chip-btn active" data-focus-min="25" data-dur-sec="1500">25m</button>
+                <button type="button" class="chip-btn" data-focus-min="45" data-dur-sec="2700">45m</button>
+                <button type="button" class="chip-btn" data-focus-min="60" data-dur-sec="3600">60m</button>
+                <button type="button" class="chip-btn" data-focus-min="90" data-dur-sec="5400">90m</button>
+                <input type="number" id="focusCustomMinInput" class="inline-num-input" data-no-busy="true" min="5" max="240" step="5" inputmode="numeric" data-i18n-placeholder="focus_custom_placeholder" placeholder="分钟">
               </div>
+              <div class="focus-btn-row">
+                <button type="button" class="btn btn-primary" id="focusStartBtn" data-no-busy="true" data-i18n="focus_start_btn">开始专注</button>
+                <button type="button" class="btn btn-subtle" id="focusPauseBtn" hidden data-i18n="focus_pause_btn">暂停</button>
+                <button type="button" class="btn btn-primary" id="focusResumeBtn" hidden data-i18n="focus_resume_btn">继续专注</button>
+                <button type="button" class="btn btn-subtle" id="focusStopBtn" hidden data-i18n="focus_stop_btn">结束</button>
+              </div>
+              <div class="meta-subtle" id="focusStatsLine"></div>
+            </div>
 
-              <section class="wellness-rules" id="focusAdvancedDetails" aria-labelledby="focusRulesTitle">
-                <div class="wellness-rules-head">
-                  <span class="wellness-rules-title" id="focusRulesTitle" data-i18n="focus_details_title">灯光、休息与循环</span>
-                  <span class="meta-subtle" id="focusDetailsSummary">—</span>
-                </div>
+            <details class="sec-menu" id="focusSecMenu">
+              <summary class="sec-menu-summary">
+                <span class="sec-menu-title" data-i18n="focus_details_title">灯光与休息循环</span>
+                <span class="sec-menu-meta" id="focusDetailsSummary">—</span>
+              </summary>
+              <div class="sec-menu-body" id="focusAdvancedDetails">
                 <div class="rule-rows">
                   <div class="rule-row">
                     <div class="rule-copy">
-                      <div class="rule-title" data-i18n="focus_light_title">专注期间锁定清亮工作色温</div>
-                      <div class="rule-desc" data-i18n="focus_light_desc">开启专注时平滑切至工作色温（默认 5000K），休息结束后恢复</div>
+                      <div class="rule-title" data-i18n="focus_light_title">专注时用工作光</div>
+                      <div class="rule-desc" data-i18n="focus_light_desc">开始专注时切到下面的色温，结束后恢复</div>
                       <div class="chip-row mt-xs" id="focusCtChips">
                         <button type="button" class="chip-btn" data-focus-ct="4500">4500K</button>
                         <button type="button" class="chip-btn" data-focus-ct="5000">5000K</button>
@@ -399,8 +391,8 @@
 
                   <div class="rule-row">
                     <div class="rule-copy">
-                      <div class="rule-title" data-i18n="focus_auto_rest_title">到点微呼吸波纹后进入暖光休息</div>
-                      <div class="rule-desc" data-i18n="focus_auto_rest_desc">完成时发出无声柔和灯光起伏，随后保持暖光休息倒计时</div>
+                      <div class="rule-title" data-i18n="focus_auto_rest_title">结束后自动休息</div>
+                      <div class="rule-desc" data-i18n="focus_auto_rest_desc">灯光轻轻起伏提示时间到，然后换成暖光休息</div>
                       <div class="chip-row mt-xs" id="focusRestChips">
                         <button type="button" class="chip-btn" data-focus-rest="3" data-dur-sec="180">3m</button>
                         <button type="button" class="chip-btn" data-focus-rest="5" data-dur-sec="300">5m</button>
@@ -415,8 +407,8 @@
 
                   <div class="rule-row">
                     <div class="rule-copy">
-                      <div class="rule-title" data-i18n="focus_auto_cycle_title">自动循环下一轮专注</div>
-                      <div class="rule-desc" data-i18n="focus_auto_cycle_desc">每轮专注与休息结束后自动开启下一轮，点击「结束」前持续循环</div>
+                      <div class="rule-title" data-i18n="focus_auto_cycle_title">自动开始下一轮</div>
+                      <div class="rule-desc" data-i18n="focus_auto_cycle_desc">休息结束后接着专注，直到你点「结束」</div>
                     </div>
                     <label class="switch">
                       <input type="checkbox" id="focusAutoCycleSwitch">
@@ -424,16 +416,16 @@
                     </label>
                   </div>
                 </div>
-              </section>
-            </div>
+              </div>
+            </details>
           </article>
 
-          <!-- Lumi Break：全宽横向卡片（左累计进度与提醒间隔 + 右侧规则区） -->
-          <article class="card wellness-card" id="breakMainCard">
+          <!-- 2. 护眼提醒：单列主视图（进度条 + 提醒间隔）+ 默认收起的二次菜单 -->
+          <article class="card" id="breakMainCard">
             <div class="card-head-split">
               <div>
                 <h2 class="card-title" data-i18n="break_card_title">护眼提醒</h2>
-                <p class="card-sub" data-i18n="break_card_sub">精准累计真实在座用眼时长，无弹窗暖暗柔光提醒，自然离席满阈值自动清零</p>
+                <p class="card-sub" data-i18n="break_card_sub">坐久了用柔和的暖光提醒你看看远处，离开一会儿会重新计时</p>
               </div>
               <label class="switch">
                 <input type="checkbox" id="breakEnabledSwitch">
@@ -441,31 +433,37 @@
               </label>
             </div>
 
-            <div class="wellness-split">
-              <div class="wellness-main">
-                <div class="break-meter-box">
-                  <div class="break-meter-head">
-                    <span class="status-note" id="breakStatusSummary">—</span>
-                    <button type="button" class="chip-btn" id="breakResetBtn" data-i18n="break_reset_btn">重置本轮</button>
-                  </div>
-                  <div class="progress-track">
-                    <div class="progress-fill" id="breakProgressFill"></div>
-                  </div>
-                </div>
+            <div class="break-meter-box">
+              <div class="break-meter-head">
+                <span class="status-note" id="breakStatusSummary">—</span>
+                <button type="button" class="chip-btn" id="breakResetBtn" data-i18n="break_reset_btn">重置本轮</button>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="breakProgressFill"></div>
+              </div>
+            </div>
 
+            <div class="rule-rows">
+              <div class="rule-row wrap-row">
+                <div class="rule-title" data-i18n="break_interval_label">每隔多久提醒</div>
+                <div class="chip-row" id="breakIntervalChips">
+                  <button type="button" class="chip-btn" data-break-int="20" data-dur-sec="1200">20m</button>
+                  <button type="button" class="chip-btn" data-break-int="30" data-dur-sec="1800">30m</button>
+                  <button type="button" class="chip-btn" data-break-int="45" data-dur-sec="2700">45m</button>
+                  <button type="button" class="chip-btn" data-break-int="60" data-dur-sec="3600">60m</button>
+                </div>
+              </div>
+            </div>
+
+            <details class="sec-menu" id="breakSecMenu">
+              <summary class="sec-menu-summary">
+                <span class="sec-menu-title" data-i18n="break_details_title">提醒时长与微光细节</span>
+                <span class="sec-menu-meta" id="breakDetailsSummary">—</span>
+              </summary>
+              <div class="sec-menu-body" id="breakAdvancedDetails">
                 <div class="rule-rows">
                   <div class="rule-row stack-row">
-                    <div class="rule-title" data-i18n="break_interval_label">连续用眼提醒间隔</div>
-                    <div class="chip-row" id="breakIntervalChips">
-                      <button type="button" class="chip-btn" data-break-int="20" data-dur-sec="1200">20m</button>
-                      <button type="button" class="chip-btn" data-break-int="30" data-dur-sec="1800">30m</button>
-                      <button type="button" class="chip-btn" data-break-int="45" data-dur-sec="2700">45m</button>
-                      <button type="button" class="chip-btn" data-break-int="60" data-dur-sec="3600">60m</button>
-                    </div>
-                  </div>
-
-                  <div class="rule-row stack-row">
-                    <div class="rule-title" data-i18n="break_duration_label">单次远眺休息时长</div>
+                    <div class="rule-title" data-i18n="break_duration_label">每次看远处多久</div>
                     <div class="chip-row" id="breakDurationChips">
                       <button type="button" class="chip-btn" data-break-dur="20" data-dur-sec="20">20s</button>
                       <button type="button" class="chip-btn" data-break-dur="30" data-dur-sec="30">30s</button>
@@ -473,51 +471,28 @@
                       <button type="button" class="chip-btn" data-break-dur="120" data-dur-sec="120">120s</button>
                     </div>
                   </div>
-                </div>
-              </div>
 
-              <section class="wellness-rules" id="breakAdvancedDetails" aria-labelledby="breakRulesTitle">
-                <div class="wellness-rules-head">
-                  <span class="wellness-rules-title" id="breakRulesTitle" data-i18n="break_details_title">离开后重新计时</span>
-                  <span class="meta-subtle" id="breakDetailsSummary">—</span>
-                </div>
-                <div class="rule-rows">
-                  <div class="rule-row stack-row">
-                    <div class="rule-title" data-i18n="break_natural_reset_label">自然离席清零阈值</div>
-                    <div class="chip-row" id="breakNaturalResetChips">
-                      <button type="button" class="chip-btn" data-break-rst="2" data-dur-sec="120">2m</button>
-                      <button type="button" class="chip-btn" data-break-rst="3" data-dur-sec="180">3m</button>
-                      <button type="button" class="chip-btn" data-break-rst="5" data-dur-sec="300">5m</button>
+                  <div class="rule-row">
+                    <div class="rule-copy">
+                      <div class="rule-title" data-i18n="break_daytime_glow_title">白天没开灯时用微光提醒</div>
+                      <div class="rule-desc" data-i18n="break_daytime_glow_desc">专注结束和护眼提醒都会让灯短暂亮一下，没有声音</div>
                     </div>
+                    <label class="switch">
+                      <input type="checkbox" id="breakDaytimeGlowSwitch">
+                      <span class="switch-ui"></span>
+                    </label>
                   </div>
-
                 </div>
-              </section>
-            </div>
-          </article>
-
-          <!-- 专注与护眼共用：白天没开灯时的微光提示 -->
-          <article class="card" id="cueGlowCard">
-            <div class="rule-rows">
-              <div class="rule-row">
-                <div class="rule-copy">
-                  <div class="rule-title" data-i18n="break_daytime_glow_title">日间未开灯时启用微光提示</div>
-                  <div class="rule-desc" data-i18n="break_daytime_glow_desc">白天灯未亮时，护眼提醒为单次柔暖微亮，专注完成为清亮+暖光双闪（均零声音）</div>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="breakDaytimeGlowSwitch">
-                  <span class="switch-ui"></span>
-                </label>
               </div>
-            </div>
+            </details>
           </article>
 
-          <!-- Rhythm 24-Hour Curve & Stages -->
+          <!-- 3. 昼夜节律：24h 曲线 + 默认收起的四时段微调菜单 -->
           <article class="card" id="rhythmMainCard">
             <div class="card-head-split">
               <div>
                 <h2 class="card-title" data-i18n="rhythm_card_title">昼夜节律</h2>
-                <p class="card-sub" id="rhythmNowSub" data-i18n="rhythm_card_sub">全天平滑过渡色温与亮度上限，与环境光自动调光无缝融合</p>
+                <p class="card-sub" id="rhythmNowSub" data-i18n="rhythm_card_sub">白天清亮、晚上偏暖，全天自动过渡</p>
               </div>
               <div class="head-actions">
                 <button type="button" class="chip-btn" id="rhythmRestoreBtn" hidden data-i18n="rhythm_restore_btn">恢复跟随昼夜节律</button>
@@ -530,12 +505,12 @@
               <svg id="rhythmCurveSvg" viewBox="0 0 640 168" preserveAspectRatio="xMidYMid meet" aria-label="24h Circadian Curve" data-i18n-aria="rhythm_curve_aria"></svg>
             </div>
 
-            <details class="nested-details mt-sm" id="rhythmStagesDetails">
-              <summary class="nested-summary">
-                <span data-i18n="rhythm_stages_summary_title">各时段色温与亮度上限微调</span>
-                <span class="meta-subtle" id="rhythmStagesSummary">—</span>
+            <details class="sec-menu" id="rhythmStagesDetails">
+              <summary class="sec-menu-summary">
+                <span class="sec-menu-title" data-i18n="rhythm_stages_summary_title">各时段色温与亮度微调</span>
+                <span class="sec-menu-meta" id="rhythmStagesSummary">—</span>
               </summary>
-              <div class="nested-body">
+              <div class="sec-menu-body">
                 <div class="rhythm-stage-grid">
                   <div class="stage-box">
                     <div class="stage-head">
@@ -610,11 +585,11 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 3: 感应 (Bluetooth Proximity & Unlock) ==================== -->
+      <!-- ==================== TAB 3: 随身 · 随身锁屏 (Single Consolidated Page) ==================== -->
       <section class="tab-panel" id="tab-proximity" role="tabpanel" aria-labelledby="navBtnProximity">
         <header class="page-header">
           <div class="page-heading">
-            <h1 data-i18n="prox_page_title">设备与动作</h1>
+            <h1 data-i18n="prox_page_title">随身锁屏</h1>
             <p class="page-sub" data-i18n="prox_page_sub">选一台随身带的手机或手表，靠近时解锁，离开时锁屏。</p>
           </div>
           <div class="head-actions">
@@ -623,8 +598,8 @@
         </header>
 
         <div class="stack-cards">
-          <!-- Device Selection & Live Summary -->
-          <article class="card">
+          <!-- Card 1: 设备绑定 + 备用设备折叠菜单 -->
+          <article class="card" id="bleDeviceCard">
             <div class="card-head-split">
               <div>
                 <h2 class="card-title" id="bleSelectedName" data-i18n="ble_no_device_selected">尚未选择蓝牙设备</h2>
@@ -644,7 +619,7 @@
             </div>
 
             <div class="ble-picker-block">
-              <label class="field-label" for="bleDeviceDropdownBtn" data-i18n="ble_device_select_label">主解锁蓝牙设备（优先感应）</label>
+              <label class="field-label" for="bleDeviceDropdownBtn" data-i18n="ble_device_select_label">主设备</label>
               <div class="ble-picker-row">
                 <div class="ble-dropdown" id="bleDeviceDropdown">
                   <button type="button" class="ble-dropdown-btn" id="bleDeviceDropdownBtn" data-no-busy="true" aria-haspopup="listbox" aria-expanded="false">
@@ -656,354 +631,294 @@
                 <select id="bleDeviceSelect" hidden aria-hidden="true" tabindex="-1"></select>
                 <button type="button" class="btn btn-subtle" id="bleScanBtn" data-no-busy="true" data-i18n="ble_scan_refresh_btn">刷新设备</button>
               </div>
-              <label class="field-label mt-sm" for="bleBackupDeviceDropdownBtn" data-i18n="ble_backup_device_select_label">备用蓝牙设备（主设备未带时自动接管）</label>
-              <div class="ble-picker-row ble-picker-row-single">
-                <div class="ble-dropdown" id="bleBackupDeviceDropdown">
-                  <button type="button" class="ble-dropdown-btn" id="bleBackupDeviceDropdownBtn" data-no-busy="true" aria-haspopup="listbox" aria-expanded="false">
-                    <span class="ble-dropdown-text" id="bleBackupDeviceDropdownLabel" data-i18n="ble_backup_device_placeholder">— 未设置备用蓝牙设备（可选）—</span>
-                    <span class="ble-dropdown-caret" aria-hidden="true">▾</span>
-                  </button>
-                  <div class="ble-dropdown-menu" id="bleBackupDeviceDropdownMenu" role="listbox" hidden></div>
-                </div>
-                <select id="bleBackupDeviceSelect" hidden aria-hidden="true" tabindex="-1"></select>
-              </div>
-              <div class="scan-filter-line mt-xs">
-                <span class="rule-desc" data-i18n="ble_scan_min_label">列表只显示信号强于</span>
-                <div class="chip-row" id="bleScanMinChips">
-                    <button type="button" class="chip-btn" data-val="-70">-70 dBm</button>
-                    <button type="button" class="chip-btn" data-val="-80">-80 dBm</button>
-                    <button type="button" class="chip-btn" data-val="-90">-90 dBm</button>
-                    <button type="button" class="chip-btn" data-val="-100">-100 dBm</button>
-                  </div>
-              </div>
               <p class="card-sub mt-xs" id="bleScanHint" data-i18n="ble_scan_idle_hint">点击右侧「刷新设备」搜索附近的手机、手表或蓝牙设备</p>
+
+              <details class="sec-menu" id="bleBackupMenu">
+                <summary class="sec-menu-summary">
+                  <span class="sec-menu-title" data-i18n="ble_backup_menu_title">备用设备</span>
+                  <span class="sec-menu-meta" id="bleBackupSummary">—</span>
+                </summary>
+                <div class="sec-menu-body sec-menu-body-overflow">
+                  <label class="field-label" for="bleBackupDeviceDropdownBtn" data-i18n="ble_backup_device_select_label">没带主设备或手表充电时自动接替</label>
+                  <div class="ble-picker-row ble-picker-row-single">
+                    <div class="ble-dropdown" id="bleBackupDeviceDropdown">
+                      <button type="button" class="ble-dropdown-btn" id="bleBackupDeviceDropdownBtn" data-no-busy="true" aria-haspopup="listbox" aria-expanded="false">
+                        <span class="ble-dropdown-text" id="bleBackupDeviceDropdownLabel" data-i18n="ble_backup_device_placeholder">— 未设置备用蓝牙设备（可选）—</span>
+                        <span class="ble-dropdown-caret" aria-hidden="true">▾</span>
+                      </button>
+                      <div class="ble-dropdown-menu" id="bleBackupDeviceDropdownMenu" role="listbox" hidden></div>
+                    </div>
+                    <select id="bleBackupDeviceSelect" hidden aria-hidden="true" tabindex="-1"></select>
+                  </div>
+                </div>
+              </details>
             </div>
           </article>
 
-          <div id="bleActionRows" class="ble-action-wrap">
-            <div class="two-col-grid">
-              <article class="card" id="bleApproachCard">
-                <h2 class="card-title" data-i18n="ble_approach_card_title">靠近时</h2>
-                <div class="rule-rows mt-sm">
-                <div class="rule-row">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_wake_title">唤醒屏幕</div>
-                    <div class="rule-desc" data-i18n="ble_wake_desc">进入近场范围时自动点亮休眠屏幕</div>
-                  </div>
-                  <label class="switch">
-                    <input type="checkbox" id="bleWakeSwitch">
-                    <span class="switch-ui"></span>
-                  </label>
+          <!-- Card 2: 靠近与离开动作（单列 4 个核心开关 + 更多锁屏动作折叠菜单） -->
+          <article class="card" id="bleActionRows">
+            <h2 class="card-title" data-i18n="ble_actions_card_title">靠近与离开</h2>
+            <div class="rule-rows mt-xs">
+              <div class="rule-row">
+                <div class="rule-copy">
+                  <div class="rule-title" data-i18n="ble_wake_title">靠近时唤醒屏幕</div>
+                  <div class="rule-desc" data-i18n="ble_wake_desc">你回到桌前时点亮屏幕</div>
                 </div>
-                <div class="rule-row">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_auto_unlock_title">自动解锁</div>
-                    <div class="rule-desc" data-i18n="ble_auto_unlock_desc">需配置钥匙串密码并授予辅助功能权限，靠近即解锁进入桌面</div>
-                  </div>
-                  <label class="switch">
-                    <input type="checkbox" id="bleAutoUnlockSwitch">
-                    <span class="switch-ui"></span>
-                  </label>
-                </div>
-                <div class="rule-row stack-row" id="bleUnlockModeRow">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_unlock_mode_title">解锁方式</div>
-                    <div class="rule-desc" data-i18n="ble_unlock_mode_desc">「只唤醒」适合配合 Apple Watch 解锁，或只想看锁屏通知</div>
-                  </div>
-                  <div class="segmented" id="bleUnlockModeSeg">
-                    <button type="button" class="seg-btn" data-unlock-mode="password" data-i18n="ble_unlock_mode_password">输入密码</button>
-                    <button type="button" class="seg-btn" data-unlock-mode="wake" data-i18n="ble_unlock_mode_wake">只唤醒</button>
-                  </div>
-                </div>
-                </div>
-              </article>
-
-              <article class="card" id="bleLeaveCard">
-                <h2 class="card-title" data-i18n="ble_leave_card_title">离开时</h2>
-                <div class="rule-rows mt-sm">
-                <div class="rule-row">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_auto_lock_title">自动锁屏</div>
-                    <div class="rule-desc" data-i18n="ble_auto_lock_desc">信号低于离开阈值并超过延迟时间，或无信号超时后自动锁屏</div>
-                  </div>
-                  <label class="switch">
-                    <input type="checkbox" id="bleAutoLockSwitch">
-                    <span class="switch-ui"></span>
-                  </label>
-                </div>
-                <div class="rule-row stack-row" id="bleLockMethodRow">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_lock_method_title">锁屏方式</div>
-                    <div class="rule-desc" data-i18n="ble_lock_method_desc">选「屏保」需要在系统设置里打开「屏保开始后立即要求密码」</div>
-                  </div>
-                  <div class="segmented" id="bleLockMethodSeg">
-                    <button type="button" class="seg-btn" data-lock-method="lock" data-i18n="ble_lock_method_lock">直接锁屏</button>
-                    <button type="button" class="seg-btn" data-lock-method="screensaver" data-i18n="ble_lock_method_saver">启动屏保</button>
-                  </div>
-                </div>
-                <div class="rule-row">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_sleep_disp_title">锁屏后关闭显示器</div>
-                    <div class="rule-desc" data-i18n="ble_sleep_disp_desc">锁屏后熄灭屏幕背光以节省电量</div>
-                  </div>
-                  <label class="switch">
-                    <input type="checkbox" id="bleSleepDispSwitch">
-                    <span class="switch-ui"></span>
-                  </label>
-                </div>
-                <div class="rule-row">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_pause_media_title">暂停正在播放的媒体</div>
-                    <div class="rule-desc" data-i18n="ble_pause_media_desc">自动暂停系统正在播放的音乐或视频，回来解锁后继续播放</div>
-                  </div>
-                  <label class="switch">
-                    <input type="checkbox" id="blePauseMediaSwitch">
-                    <span class="switch-ui"></span>
-                  </label>
-                </div>
-                <div class="rule-row">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_notify_lock_title">锁屏时发通知</div>
-                    <div class="rule-desc" data-i18n="ble_notify_lock_desc">因离开或信号超时自动锁屏时推送通知提示</div>
-                  </div>
-                  <label class="switch">
-                    <input type="checkbox" id="bleNotifyLockSwitch">
-                    <span class="switch-ui"></span>
-                  </label>
-                </div>
-                <div class="rule-row stack-row">
-                  <div class="perm-line full-width">
-                    <div class="rule-copy">
-                      <div class="rule-title" data-i18n="ble_away_guard_title">定时检查是否已锁屏</div>
-                      <div class="rule-desc" data-i18n="ble_away_guard_desc">设备不在时按间隔检测屏幕是否未锁屏并自动补锁（活跃远控期间暂缓）</div>
-                    </div>
-                    <label class="switch">
-                      <input type="checkbox" id="bleAwayLockGuardSwitch">
-                      <span class="switch-ui"></span>
-                    </label>
-                  </div>
-                  <div class="perm-line full-width" id="bleAwayLockGuardIntervalRow" hidden>
-                    <span class="rule-desc" data-i18n="ble_away_guard_interval_label">巡检间隔</span>
-                    <div class="chip-row" id="bleAwayLockGuardIntervalChips">
-                      <button type="button" class="chip-btn" data-val="5" data-dur-sec="300">5m</button>
-                      <button type="button" class="chip-btn" data-val="10" data-dur-sec="600">10m</button>
-                      <button type="button" class="chip-btn" data-val="15" data-dur-sec="900">15m</button>
-                      <button type="button" class="chip-btn" data-val="30" data-dur-sec="1800">30m</button>
-                    </div>
-                  </div>
-                </div>
-                </div>
-              </article>
-            </div>
-
-            <article class="card" id="bleLightCard">
-              <div class="rule-rows">
-                <div class="rule-row">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_light_sync_title">靠近开灯，离开关灯</div>
-                    <div class="rule-desc" data-i18n="ble_light_sync_desc">环境光、局域网连接与远程防误亮规则仅作用于照明，不阻碍电脑解锁</div>
-                  </div>
-                  <label class="switch">
-                    <input type="checkbox" id="bleLightSyncSwitch">
-                    <span class="switch-ui"></span>
-                  </label>
-                </div>
-              </div>
-            </article>
-          </div>
-
-            <article class="card" id="bleAuthCard">
-            <h2 class="card-title" data-i18n="ble_auth_title">解锁密码与系统权限</h2>
-            <p class="card-sub" data-i18n="ble_auth_sub">密码仅加密保存在本机 macOS 登录钥匙串，不写入配置文件或日志</p>
-
-            <div class="rule-rows mt-sm">
-              <div class="rule-row stack-row">
-                <div class="perm-line">
-                  <div>
-                    <span class="rule-title" data-i18n="ble_pw_title">钥匙串解锁密码</span>
-                    <span class="meta-tag ml-xs" id="blePwBadge" data-i18n="ble_pw_missing">尚未设置</span>
-                  </div>
-                  <div class="perm-btns">
-                    <button type="button" class="chip-btn" id="bleSetPwBtn" data-no-busy="true" data-i18n="ble_pw_set_btn">设置密码…</button>
-                    <button type="button" class="chip-btn" id="bleClearPwBtn" hidden data-i18n="ble_pw_clear_btn">清除</button>
-                  </div>
-                </div>
-                <p class="card-sub" id="blePwResaveHint" hidden data-i18n="ble_pw_resave_hint">Lumi 已更新，无法再读取之前保存的解锁密码，自动解锁已暂停。请点击「更新密码…」重新保存一次。</p>
-              </div>
-
-              <div class="rule-row stack-row">
-                <div class="perm-line">
-                  <div>
-                    <span class="rule-title" data-i18n="ble_ax_title">辅助功能权限</span>
-                    <span class="meta-tag ml-xs" id="bleAxBadge" data-i18n="ble_ax_missing">未授权</span>
-                  </div>
-                  <div class="perm-btns">
-                    <button type="button" class="chip-btn" id="bleReqAxBtn" data-i18n="ble_ax_req_btn">请求授权</button>
-                    <button type="button" class="chip-btn" id="bleOpenAxBtn" data-no-busy="true" data-i18n="ble_open_settings_btn">打开系统设置</button>
-                  </div>
-                </div>
-                <p class="card-sub" id="bleAxRegrantHint" hidden data-i18n="ble_ax_regrant_hint">提示：若系统设置中已打开 Lumi 开关但此处仍显示未授权，将开关关闭再重新打开一次即可刷新授权。</p>
+                <label class="switch">
+                  <input type="checkbox" id="bleWakeSwitch">
+                  <span class="switch-ui"></span>
+                </label>
               </div>
 
               <div class="rule-row">
-                <div class="perm-line full-width">
-                  <div>
-                    <span class="rule-title" data-i18n="ble_bt_perm_title">蓝牙状态与权限</span>
-                    <span class="meta-tag ml-xs" id="bleBtBadge" data-i18n="ble_bt_unknown">初始化中</span>
-                  </div>
-                  <button type="button" class="chip-btn" id="bleOpenBtBtn" data-no-busy="true" data-i18n="ble_open_settings_btn">打开系统设置</button>
+                <div class="rule-copy">
+                  <div class="rule-title" data-i18n="ble_auto_unlock_title">靠近时自动解锁</div>
+                  <div class="rule-desc" data-i18n="ble_auto_unlock_desc">需要先设置解锁密码并允许辅助功能权限</div>
                 </div>
+                <label class="switch">
+                  <input type="checkbox" id="bleAutoUnlockSwitch">
+                  <span class="switch-ui"></span>
+                </label>
+              </div>
+
+              <div class="rule-row">
+                <div class="rule-copy">
+                  <div class="rule-title" data-i18n="ble_auto_lock_title">离开时自动锁屏</div>
+                  <div class="rule-desc" data-i18n="ble_auto_lock_desc">设备走远或信号消失后自动锁屏，离开期间后台静默防漏锁</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="bleAutoLockSwitch">
+                  <span class="switch-ui"></span>
+                </label>
+              </div>
+
+              <div class="rule-row">
+                <div class="rule-copy">
+                  <div class="rule-title" data-i18n="ble_light_sync_title">靠近开灯，离开关灯</div>
+                  <div class="rule-desc" data-i18n="ble_light_sync_desc">关闭后，光感改用键盘鼠标活动判断你在不在</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="bleLightSyncSwitch">
+                  <span class="switch-ui"></span>
+                </label>
               </div>
             </div>
 
-            <p class="footnote-text mt-sm" data-i18n="ble_macos_limit_note">使用说明：Lumi 用于已登录会话的日常锁屏解锁，不能代替开机或注销后的首次登录。自动解锁还需满足蓝牙、密码、辅助功能权限及系统策略条件。</p>
-          </article>
-        </div>
-      </section>
-
-      <!-- ==================== 随身 · 诊断与阈值 ==================== -->
-      <section class="tab-panel" id="tab-proximityAdv" role="tabpanel" aria-labelledby="navBtnProximityAdv">
-        <header class="page-header">
-          <div class="page-heading">
-            <h1 data-i18n="prox_adv_page_title">诊断与阈值</h1>
-            <p class="page-sub" data-i18n="prox_adv_page_sub">看清每一步的判断，按你的环境调距离和延迟。</p>
-          </div>
-        </header>
-
-        <div class="stack-cards" id="bleAdvancedDetails">
-          <article class="card" id="bleDiagCard">
-            <h2 class="card-title" data-i18n="ble_diag_card_title">实时诊断</h2>
-            <div class="diag-stages-grid">
-                <div class="diag-stage" id="bleStage1">
-                  <div class="diag-stage-label" data-i18n="ble_stage1_label">1. 蓝牙信号</div>
-                  <div class="diag-stage-val" id="bleStage1Val">—</div>
-                </div>
-                <div class="diag-stage" id="bleStage2">
-                  <div class="diag-stage-label" data-i18n="ble_stage2_label">2. 近场判断</div>
-                  <div class="diag-stage-val" id="bleStage2Val">—</div>
-                </div>
-                <div class="diag-stage" id="bleStage3">
-                  <div class="diag-stage-label" data-i18n="ble_stage3_label">3. 解锁条件</div>
-                  <div class="diag-stage-val" id="bleStage3Val">—</div>
-                </div>
-                <div class="diag-stage" id="bleStage4">
-                  <div class="diag-stage-label" data-i18n="ble_stage4_label">4. 系统解锁结果</div>
-                  <div class="diag-stage-val" id="bleStage4Val">—</div>
-                </div>
-              </div>
-          </article>
-
-          <article class="card" id="bleDistanceCard">
-            <div class="card-head-split">
-              <h2 class="card-title" data-i18n="ble_distance_card_title">距离</h2>
-              <span class="meta-tag" id="bleLiveRssiTag">— dBm</span>
-            </div>
-            <div class="two-col-grid mt-sm">
-              <div class="slider-group">
-                <div class="slider-head">
-                  <span class="slider-label" data-i18n="ble_unlock_rssi_label">靠近阈值</span>
-                  <span class="slider-reading" id="bleUnlockRssiLabel">-60 dBm</span>
-                </div>
-                <input type="range" class="lumi-slider slider-display" id="bleUnlockRssiRange" data-no-busy="true" min="-95" max="-30" step="1" value="-60">
-              </div>
-
-              <div class="slider-group">
-                <div class="slider-head">
-                  <span class="slider-label" data-i18n="ble_lock_rssi_label">离开阈值</span>
-                  <span class="slider-reading" id="bleLockRssiLabel">-80 dBm</span>
-                </div>
-                <input type="range" class="lumi-slider slider-display" id="bleLockRssiRange" data-no-busy="true" min="-95" max="-30" step="1" value="-80">
-              </div>
-            </div>
-            <p class="card-sub" data-i18n="ble_rssi_hint">信号 ≥ 解锁阈值判定靠近，信号 &lt; 锁定阈值开始离开倒计时（数值越接近 0 距离越近）</p>
-          </article>
-
-          <article class="card" id="bleTimingCard">
-            <h2 class="card-title" data-i18n="ble_timing_card_title">时间</h2>
-            <div class="rule-rows mt-sm">
-                <div class="rule-row stack-row">
-                  <div>
-                    <div class="rule-title" data-i18n="ble_approach_delay_label">靠近确认时长</div>
-                    <div class="rule-desc" data-i18n="ble_approach_delay_desc">需连续停留在解锁距离内超过该时长才触发唤醒、亮灯或解锁</div>
-                  </div>
-                  <div class="chip-row" id="bleApproachDelayChips">
-                    <button type="button" class="chip-btn" data-val="0" data-dur-sec="0">0s</button>
-                    <button type="button" class="chip-btn" data-val="1" data-dur-sec="1">1s</button>
-                    <button type="button" class="chip-btn" data-val="2" data-dur-sec="2">2s</button>
-                    <button type="button" class="chip-btn" data-val="3" data-dur-sec="3">3s</button>
-                    <button type="button" class="chip-btn" data-val="5" data-dur-sec="5">5s</button>
-                  </div>
-                </div>
-                <div class="rule-row stack-row">
-                  <div class="rule-title" data-i18n="ble_lock_delay_label">离开多久后锁屏</div>
-                  <div class="chip-row" id="bleLockDelayChips">
-                    <button type="button" class="chip-btn" data-val="5" data-dur-sec="5">5s</button>
-                    <button type="button" class="chip-btn" data-val="10" data-dur-sec="10">10s</button>
-                    <button type="button" class="chip-btn" data-val="15" data-dur-sec="15">15s</button>
-                    <button type="button" class="chip-btn" data-val="30" data-dur-sec="30">30s</button>
-                    <button type="button" class="chip-btn" data-val="60" data-dur-sec="60">60s</button>
-                  </div>
-                </div>
-                <div class="rule-row stack-row">
-                  <div class="rule-title" data-i18n="ble_timeout_label">信号消失多久后锁屏</div>
-                  <div class="chip-row" id="bleTimeoutChips">
-                    <button type="button" class="chip-btn" data-val="30" data-dur-sec="30">30s</button>
-                    <button type="button" class="chip-btn" data-val="60" data-dur-sec="60">60s</button>
-                    <button type="button" class="chip-btn" data-val="120" data-dur-sec="120">2m</button>
-                    <button type="button" class="chip-btn" data-val="300" data-dur-sec="300">5m</button>
-                  </div>
-                </div>
-            </div>
-          </article>
-
-          <article class="card" id="bleAdvancedCard">
-            <h2 class="card-title" data-i18n="ble_advanced_card_title">高级</h2>
-            <div class="rule-rows mt-sm">
-                <div class="rule-row">
-                  <div class="rule-copy">
-                    <div class="rule-title" data-i18n="ble_passive_title">省电模式</div>
-                    <div class="rule-desc" data-i18n="ble_passive_desc">不建立主动蓝牙连接，仅通过广播包估算距离，响应速度取决于设备广播频率</div>
-                  </div>
-                  <label class="switch">
-                    <input type="checkbox" id="blePassiveSwitch">
-                    <span class="switch-ui"></span>
-                  </label>
-                </div>
-                <div class="rule-row stack-row">
-                  <div class="perm-line full-width">
+            <details class="sec-menu" id="bleMoreActionsMenu">
+              <summary class="sec-menu-summary">
+                <span class="sec-menu-title" data-i18n="ble_more_actions_title">更多锁屏动作</span>
+                <span class="sec-menu-meta" id="bleMoreActionsSummary">—</span>
+              </summary>
+              <div class="sec-menu-body">
+                <div class="rule-rows">
+                  <div class="rule-row">
                     <div class="rule-copy">
-                      <div class="rule-title" data-i18n="ble_event_script_title">运行自定义脚本</div>
-                      <div class="rule-desc" data-i18n="ble_event_script_desc">在近场靠近或离开状态变化时调用用户自定义脚本</div>
+                      <div class="rule-title" data-i18n="ble_sleep_disp_title">锁屏后关闭显示器</div>
+                      <div class="rule-desc" data-i18n="ble_sleep_disp_desc">锁屏后立即熄屏，省电</div>
                     </div>
                     <label class="switch">
-                      <input type="checkbox" id="bleEventScriptSwitch">
+                      <input type="checkbox" id="bleSleepDispSwitch">
                       <span class="switch-ui"></span>
                     </label>
                   </div>
-                  <p class="footnote-text" id="bleScriptRow" hidden><code>~/Library/Application Scripts/io.github.lumi-lightbar.app/event</code></p>
+
+                  <div class="rule-row">
+                    <div class="rule-copy">
+                      <div class="rule-title" data-i18n="ble_pause_media_title">离开时暂停正在播放的媒体</div>
+                      <div class="rule-desc" data-i18n="ble_pause_media_desc">离开时暂停音乐或视频，回来解锁后继续播放</div>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="blePauseMediaSwitch">
+                      <span class="switch-ui"></span>
+                    </label>
+                  </div>
                 </div>
-            </div>
+              </div>
+            </details>
           </article>
+
+          <!-- Card 3: 解锁密码与系统权限（全部就绪后收起为一行绿色状态条） -->
+          <details class="card sec-card" id="bleAuthCard">
+            <summary class="sec-menu-summary">
+              <span class="sec-menu-title" data-i18n="ble_auth_title">解锁密码与系统权限</span>
+              <span class="meta-tag" id="bleAuthReadyBadge"></span>
+            </summary>
+            <div class="sec-menu-body">
+              <p class="card-sub" data-i18n="ble_auth_sub">密码仅加密保存在本机 macOS 登录钥匙串，不写入配置文件或日志</p>
+
+              <div class="rule-rows mt-xs">
+                <div class="rule-row stack-row">
+                  <div class="perm-line">
+                    <div>
+                      <span class="rule-title" data-i18n="ble_pw_title">钥匙串解锁密码</span>
+                      <span class="meta-tag ml-xs" id="blePwBadge" data-i18n="ble_pw_missing">尚未设置</span>
+                    </div>
+                    <div class="perm-btns">
+                      <button type="button" class="chip-btn" id="bleSetPwBtn" data-no-busy="true" data-i18n="ble_pw_set_btn">设置密码…</button>
+                      <button type="button" class="chip-btn" id="bleClearPwBtn" hidden data-i18n="ble_pw_clear_btn">清除</button>
+                    </div>
+                  </div>
+                  <p class="card-sub" id="blePwResaveHint" hidden data-i18n="ble_pw_resave_hint">Lumi 已更新，无法再读取之前保存的解锁密码，自动解锁已暂停。请点击「更新密码…」重新保存一次。</p>
+                </div>
+
+                <div class="rule-row stack-row">
+                  <div class="perm-line">
+                    <div>
+                      <span class="rule-title" data-i18n="ble_ax_title">辅助功能权限</span>
+                      <span class="meta-tag ml-xs" id="bleAxBadge" data-i18n="ble_ax_missing">未授权</span>
+                    </div>
+                    <div class="perm-btns">
+                      <button type="button" class="chip-btn" id="bleReqAxBtn" data-i18n="ble_ax_req_btn">请求授权</button>
+                      <button type="button" class="chip-btn" id="bleOpenAxBtn" data-no-busy="true" data-i18n="ble_open_settings_btn">打开系统设置</button>
+                    </div>
+                  </div>
+                  <p class="card-sub" id="bleAxRegrantHint" hidden data-i18n="ble_ax_regrant_hint">提示：若系统设置中已打开 Lumi 开关但此处仍显示未授权，将开关关闭再重新打开一次即可刷新授权。</p>
+                </div>
+
+                <div class="rule-row">
+                  <div class="perm-line full-width">
+                    <div>
+                      <span class="rule-title" data-i18n="ble_bt_perm_title">蓝牙状态与权限</span>
+                      <span class="meta-tag ml-xs" id="bleBtBadge" data-i18n="ble_bt_unknown">初始化中</span>
+                    </div>
+                    <button type="button" class="chip-btn" id="bleOpenBtBtn" data-no-busy="true" data-i18n="ble_open_settings_btn">打开系统设置</button>
+                  </div>
+                </div>
+              </div>
+
+              <p class="footnote-text mt-sm" data-i18n="ble_macos_limit_note">使用说明：Lumi 用于已登录会话的日常锁屏解锁，不能代替开机或注销后的首次登录。自动解锁还需满足蓝牙、密码、辅助功能权限及系统策略条件。</p>
+            </div>
+          </details>
+
+          <!-- Card 4: 距离阈值、延迟与实时诊断（默认收起） -->
+          <details class="card sec-card" id="bleDiagDetails">
+            <summary class="sec-menu-summary">
+              <span class="sec-menu-title" data-i18n="ble_diag_menu_title">距离阈值、延迟与实时诊断</span>
+              <span class="sec-menu-meta" id="bleDiagSummary">—</span>
+            </summary>
+            <div class="sec-menu-body" id="bleAdvancedDetails">
+              <div class="sec-sub-block">
+                <h3 class="sub-heading" data-i18n="ble_diag_card_title">实时诊断</h3>
+                <div class="diag-stages-grid">
+                  <div class="diag-stage" id="bleStage1">
+                    <div class="diag-stage-label" data-i18n="ble_stage1_label">1. 蓝牙信号</div>
+                    <div class="diag-stage-val" id="bleStage1Val">—</div>
+                  </div>
+                  <div class="diag-stage" id="bleStage2">
+                    <div class="diag-stage-label" data-i18n="ble_stage2_label">2. 是否在身边</div>
+                    <div class="diag-stage-val" id="bleStage2Val">—</div>
+                  </div>
+                  <div class="diag-stage" id="bleStage3">
+                    <div class="diag-stage-label" data-i18n="ble_stage3_label">3. 解锁条件</div>
+                    <div class="diag-stage-val" id="bleStage3Val">—</div>
+                  </div>
+                  <div class="diag-stage" id="bleStage4">
+                    <div class="diag-stage-label" data-i18n="ble_stage4_label">4. 解锁结果</div>
+                    <div class="diag-stage-val" id="bleStage4Val">—</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sec-sub-block">
+                <div class="perm-line">
+                  <h3 class="sub-heading" data-i18n="ble_distance_card_title">距离阈值</h3>
+                  <span class="meta-tag" id="bleLiveRssiTag">— dBm</span>
+                </div>
+                <div class="two-col-grid mt-xs">
+                  <div class="slider-group">
+                    <div class="slider-head">
+                      <span class="slider-label" data-i18n="ble_unlock_rssi_label">靠近阈值</span>
+                      <span class="slider-reading" id="bleUnlockRssiLabel">-60 dBm</span>
+                    </div>
+                    <input type="range" class="lumi-slider slider-display" id="bleUnlockRssiRange" data-no-busy="true" min="-95" max="-30" step="1" value="-60">
+                  </div>
+
+                  <div class="slider-group">
+                    <div class="slider-head">
+                      <span class="slider-label" data-i18n="ble_lock_rssi_label">离开阈值</span>
+                      <span class="slider-reading" id="bleLockRssiLabel">-80 dBm</span>
+                    </div>
+                    <input type="range" class="lumi-slider slider-display" id="bleLockRssiRange" data-no-busy="true" min="-95" max="-30" step="1" value="-80">
+                  </div>
+                </div>
+                <p class="card-sub mt-xs" data-i18n="ble_rssi_hint">信号强于靠近阈值算在身边，弱于离开阈值开始计时锁屏。数值越接近 0，距离越近。</p>
+              </div>
+
+              <div class="sec-sub-block">
+                <div class="rule-rows">
+                  <div class="rule-row stack-row">
+                    <div class="rule-title" data-i18n="ble_lock_delay_label">离开多久后锁屏</div>
+                    <div class="chip-row" id="bleLockDelayChips">
+                      <button type="button" class="chip-btn" data-val="5" data-dur-sec="5">5s</button>
+                      <button type="button" class="chip-btn" data-val="10" data-dur-sec="10">10s</button>
+                      <button type="button" class="chip-btn" data-val="15" data-dur-sec="15">15s</button>
+                      <button type="button" class="chip-btn" data-val="30" data-dur-sec="30">30s</button>
+                      <button type="button" class="chip-btn" data-val="60" data-dur-sec="60">60s</button>
+                    </div>
+                  </div>
+                </div>
+
+                <details class="sec-menu" id="bleAdvTimingMenu">
+                  <summary class="sec-menu-summary">
+                    <span class="sec-menu-title" data-i18n="ble_adv_timing_title">高级时间与省电模式</span>
+                    <span class="sec-menu-meta" id="bleAdvTimingSummary">—</span>
+                  </summary>
+                  <div class="sec-menu-body">
+                    <div class="rule-rows">
+                      <div class="rule-row stack-row">
+                        <div>
+                          <div class="rule-title" data-i18n="ble_approach_delay_label">靠近确认时长</div>
+                          <div class="rule-desc" data-i18n="ble_approach_delay_desc">在身边停留这么久才唤醒、开灯或解锁，避免路过误触发</div>
+                        </div>
+                        <div class="chip-row" id="bleApproachDelayChips">
+                          <button type="button" class="chip-btn" data-val="0" data-dur-sec="0">0s</button>
+                          <button type="button" class="chip-btn" data-val="1" data-dur-sec="1">1s</button>
+                          <button type="button" class="chip-btn" data-val="2" data-dur-sec="2">2s</button>
+                          <button type="button" class="chip-btn" data-val="3" data-dur-sec="3">3s</button>
+                          <button type="button" class="chip-btn" data-val="5" data-dur-sec="5">5s</button>
+                        </div>
+                      </div>
+
+                      <div class="rule-row stack-row">
+                        <div class="rule-title" data-i18n="ble_timeout_label">信号消失多久后锁屏</div>
+                        <div class="chip-row" id="bleTimeoutChips">
+                          <button type="button" class="chip-btn" data-val="30" data-dur-sec="30">30s</button>
+                          <button type="button" class="chip-btn" data-val="60" data-dur-sec="60">60s</button>
+                          <button type="button" class="chip-btn" data-val="120" data-dur-sec="120">2m</button>
+                          <button type="button" class="chip-btn" data-val="300" data-dur-sec="300">5m</button>
+                        </div>
+                      </div>
+
+                      <div class="rule-row">
+                        <div class="rule-copy">
+                          <div class="rule-title" data-i18n="ble_passive_title">省电广播模式</div>
+                          <div class="rule-desc" data-i18n="ble_passive_desc">不主动连接设备，只听它的广播；更省电，但反应会慢一些</div>
+                        </div>
+                        <label class="switch">
+                          <input type="checkbox" id="blePassiveSwitch">
+                          <span class="switch-ui"></span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
 
-      <!-- ==================== TAB 4: 设备 (Mijia, Rules, Curves & External Display) ==================== -->
+      <!-- ==================== TAB 4: 光感 · 灯具与屏幕 ==================== -->
       <section class="tab-panel" id="tab-devices" role="tabpanel" aria-labelledby="navBtnDevices">
         <header class="page-header">
           <div class="page-heading">
             <h1 data-i18n="devices_page_title">灯具与屏幕</h1>
-            <p class="page-sub" data-i18n="devices_page_sub">米家主灯与灯光组，外接显示器调光。</p>
-          </div>
-          <div class="chip-row">
-            <button type="button" class="chip-btn" data-scroll-target="mijiaSection" data-no-busy="true" data-i18n="devices_nav_mijia">米家灯具</button>
-            <button type="button" class="chip-btn" data-scroll-target="autoRulesSection" data-no-busy="true" data-i18n="devices_nav_rules">开关灯规则</button>
-            <button type="button" class="chip-btn" data-scroll-target="curveSection" data-no-busy="true" data-i18n="devices_nav_curve">亮度曲线</button>
-            <button type="button" class="chip-btn" data-scroll-target="displaySection" data-no-busy="true" data-i18n="devices_nav_display">外接显示器</button>
+            <p class="page-sub" data-i18n="devices_page_sub">米家灯具、自动规则与环境光亮度曲线。</p>
           </div>
         </header>
 
         <div class="stack-cards">
-          <!-- 1. Mijia Account, Primary Light & Desk Light Group -->
+          <!-- Card 1: 米家账号、桌面主灯与多灯组 + 网络排障折叠菜单 -->
           <article class="card" id="mijiaSection">
             <div class="card-head-split">
               <div>
@@ -1027,7 +942,7 @@
 
             <div class="mijia-block mt-md">
               <h3 class="sub-heading" data-i18n="primary_picker_title">选择桌面主灯具</h3>
-              <p class="card-sub" data-i18n="primary_picker_desc">作为近场开/关与局域网连接检测的主灯具（单选）</p>
+              <p class="card-sub" data-i18n="primary_picker_desc">自动开关灯和网络检测都以这盏灯为准（单选）</p>
               <div class="primary-picker-grid mt-xs" id="primaryPickerList"></div>
             </div>
 
@@ -1035,12 +950,12 @@
               <div class="card-head-split">
                 <div>
                   <h3 class="sub-heading" data-i18n="groups_section_title">多灯组组合控制</h3>
-                  <p class="card-sub" data-i18n="groups_section_desc">自由将主灯、台灯、灯带、氛围灯或插座组合成多个灯组，支持一键全开/全关或随主灯自动联动</p>
+                  <p class="card-sub" data-i18n="groups_section_desc">把多盏灯组合起来，一键全开全关，或跟着主灯一起变化</p>
                 </div>
                 <button type="button" class="btn btn-primary btn-sm" id="newLightGroupBtn" data-no-busy="true" data-i18n="group_new_btn">+ 新建灯组</button>
               </div>
 
-              <!-- Local-Draft Multi-Device Group Composer (Instant multi-select, zero scroll jump) -->
+              <!-- Local-Draft Multi-Device Group Composer -->
               <div class="group-composer-box mt-sm" id="groupComposerBox" hidden>
                 <div class="composer-name-row">
                   <div class="composer-field">
@@ -1083,38 +998,51 @@
               <div class="light-groups-list mt-sm" id="lightGroupsList"></div>
             </div>
 
-            <div class="diag-btn-row mijia-diag-row mt-md">
-                <button type="button" class="btn btn-subtle btn-sm" id="probeLanBtn" data-i18n="action_probe_lan">探测局域网</button>
-                <button type="button" class="btn btn-subtle btn-sm" id="syncActionBtn" data-i18n="sync_now">同步状态</button>
-            </div>
+            <details class="sec-menu" id="mijiaDiagMenu">
+              <summary class="sec-menu-summary">
+                <span class="sec-menu-title" data-i18n="mijia_diag_menu_title">网络排障</span>
+                <span class="sec-menu-meta" id="mijiaDiagSummary">—</span>
+              </summary>
+              <div class="sec-menu-body">
+                <div class="diag-btn-row">
+                  <button type="button" class="btn btn-subtle btn-sm" id="probeLanBtn" data-i18n="action_probe_lan">探测局域网</button>
+                  <button type="button" class="btn btn-subtle btn-sm" id="syncActionBtn" data-i18n="sync_now">同步状态</button>
+                </div>
+              </div>
+            </details>
           </article>
 
-
-          <!-- 2. 自动开关灯规则（v2.0 由抽屉并入） -->
+          <!-- Card 2: 自动规则与调光曲线（3 行核心主规则 + 高级防误亮菜单 + 环境光亮度曲线菜单） -->
           <article class="card" id="autoRulesSection">
-            <h2 class="card-title" data-i18n="rules_card_title">自动开关灯规则</h2>
-            <p class="card-sub" data-i18n="rules_card_sub">打开「自动开关灯」后，按下面的规则开灯和关灯。</p>
+            <h2 class="card-title" data-i18n="rules_card_title">自动规则与调光曲线</h2>
+            <p class="card-sub" data-i18n="rules_card_sub">外接显示器识别、自动开关灯条件与环境光亮度换算曲线。</p>
+
             <div class="rule-rows mt-sm">
+              <!-- 1) 外接显示器状态与扫描 -->
+              <div class="rule-row stack-row" id="displaySection">
+                <div class="perm-line full-width">
+                  <div class="rule-copy">
+                    <div class="rule-title" data-i18n="ext_display">外接显示器</div>
+                    <div class="rule-desc" id="displaySummarySub" data-i18n="ext_none">未检测到外接显示器，自动调光暂不可用</div>
+                  </div>
+                  <button type="button" class="btn btn-subtle btn-sm" id="scanDisplayBtn" data-i18n="ext_scan">扫描</button>
+                </div>
+                <div class="display-pill-list" id="displayList" hidden></div>
+              </div>
+
+              <!-- 2) 锁屏或睡眠时关灯 -->
               <div class="rule-row">
                 <div class="rule-copy">
-                  <div class="rule-title" data-i18n="lock_sleep_title">锁屏息屏时关灯</div>
-                  <div class="rule-desc" data-i18n="lock_sleep_desc">锁屏或系统休眠时关灯；未锁定的闲置息屏不关灯</div>
+                  <div class="rule-title" data-i18n="lock_sleep_title">锁屏或睡眠时关灯</div>
+                  <div class="rule-desc" data-i18n="lock_sleep_desc">只是屏幕变暗、没有锁屏时不关灯</div>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="lockSleepSwitch">
                   <span class="switch-ui"></span>
                 </label>
               </div>
-              <div class="rule-row">
-                <div class="rule-copy">
-                  <div class="rule-title" data-i18n="clamshell_mode_title">合盖模式（外接显示器）</div>
-                  <div class="rule-desc" data-i18n="clamshell_mode_desc">默认合盖即关灯且合盖期间不再开灯；开启后合盖接外接屏仍可自动开关灯。离开灯具局域网后均暂停控灯，返回解锁一次后恢复。</div>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="clamshellModeSwitch">
-                  <span class="switch-ui"></span>
-                </label>
-              </div>
+
+              <!-- 3) 光线充足时不开灯 -->
               <div class="rule-row stack-row">
                 <div class="perm-line full-width">
                   <div class="rule-copy">
@@ -1136,174 +1064,147 @@
                   </div>
                 </div>
               </div>
-              <div class="rule-row">
-                <div class="rule-copy">
-                  <div class="rule-title" data-i18n="lan_only_title">仅在灯具所在网络自动控制</div>
-                  <div class="rule-desc" data-i18n="lan_only_desc">检测不到灯具的局域网连接时，暂停自动照明。</div>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="lanOnlySwitch">
-                  <span class="switch-ui"></span>
-                </label>
-              </div>
-              <div class="rule-row">
-                <div class="rule-copy">
-                  <div class="rule-title" data-i18n="remote_guard_title">远程控制防误亮</div>
-                  <div class="rule-desc" data-i18n="remote_guard_desc">使用 UU 远程等远控会话时屏蔽自动亮灯</div>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="remoteGuardSwitch">
-                  <span class="switch-ui"></span>
-                </label>
-              </div>
-            </div>
-          </article>
-
-          <!-- 3. 亮度曲线：台灯与外接屏同一种写法 -->
-          <article class="card" id="curveSection">
-            <h2 class="card-title" data-i18n="curve_card_title">亮度曲线</h2>
-            <p class="card-sub" data-i18n="curve_card_sub">打开「随环境光调光」后，按环境光自动换算台灯和外接屏的亮度。</p>
-
-            <section class="curve-block" id="lampCurveBlock">
-              <div class="perm-line">
-                <h3 class="sub-heading" data-i18n="curve_lamp_title">台灯</h3>
-                <span class="meta-tag" id="lampRecBadge">—</span>
-              </div>
-              <p class="card-sub mb-xs" id="lampRangeSummary"></p>
-              <div class="curve-frame">
-                <svg id="lampCurveSvg" viewBox="0 0 540 160" preserveAspectRatio="none"></svg>
-              </div>
-              <div class="three-col-sliders mt-sm">
-                <div class="slider-group">
-                  <div class="slider-head">
-                    <span class="slider-label" data-i18n="min_bright">最低亮度</span>
-                    <span class="slider-reading" id="lampMinVal">20%</span>
-                  </div>
-                  <input type="range" class="lumi-slider slider-light" id="lampMinRange" data-no-busy="true" min="1" max="95" value="20">
-                </div>
-                <div class="slider-group">
-                  <div class="slider-head">
-                    <span class="slider-label" data-i18n="max_bright">最高亮度</span>
-                    <span class="slider-reading" id="lampMaxVal">95%</span>
-                  </div>
-                  <input type="range" class="lumi-slider slider-light" id="lampMaxRange" data-no-busy="true" min="5" max="100" value="95">
-                </div>
-                <div class="slider-group">
-                  <div class="slider-head">
-                    <span class="slider-label" data-i18n="bright_threshold">降到最低亮度的环境光</span>
-                    <span class="slider-reading" id="brightThresholdVal">130 lx</span>
-                  </div>
-                  <input type="range" class="lumi-slider slider-light" id="brightThresholdRange" data-no-busy="true" min="20" max="600" step="10" value="130">
-                </div>
-              </div>
-            </section>
-
-            <section class="curve-block" id="displayCurveBlock">
-              <div class="perm-line">
-                <h3 class="sub-heading" data-i18n="curve_display_title">外接显示器</h3>
-                <span class="meta-tag" id="displayRecBadge">—</span>
-              </div>
-              <p class="card-sub mb-xs" id="displayRangeSummary"></p>
-              <div class="curve-frame">
-                <svg id="displayCurveSvg" viewBox="0 0 540 160" preserveAspectRatio="none"></svg>
-              </div>
-              <div class="three-col-sliders mt-sm">
-              <div class="slider-group">
-                <div class="slider-head">
-                  <span class="slider-label" data-i18n="min_bright">最低亮度</span>
-                  <span class="slider-reading" id="dispMinVal">15%</span>
-                </div>
-                <input type="range" class="lumi-slider slider-display" id="dispMinRange" data-no-busy="true" min="0" max="90" value="15">
-              </div>
-              <div class="slider-group">
-                <div class="slider-head">
-                  <span class="slider-label" data-i18n="max_bright">最高亮度</span>
-                  <span class="slider-reading" id="dispMaxVal">95%</span>
-                </div>
-                <input type="range" class="lumi-slider slider-display" id="dispMaxRange" data-no-busy="true" min="10" max="100" value="95">
-              </div>
-              <div class="slider-group">
-                <div class="slider-head">
-                  <span class="slider-label" data-i18n="max_lux">满亮环境光</span>
-                  <span class="slider-reading" id="dispMaxLuxVal">350 lx</span>
-                </div>
-                <input type="range" class="lumi-slider slider-display" id="dispMaxLuxRange" data-no-busy="true" min="80" max="1000" step="10" value="350">
-              </div>
-            </div>
-            </section>
-          </article>
-
-          <!-- 4. External Display -->
-          <article class="card" id="displaySection">
-            <div class="card-head-split">
-              <div>
-                <h2 class="card-title" data-i18n="display_curve_title">外接显示器</h2>
-                <p class="card-sub" id="displaySummarySub" data-i18n="ext_none">未检测到外接显示器，自动调光暂不可用</p>
-              </div>
-              <button type="button" class="btn btn-subtle btn-sm" id="scanDisplayBtn" data-i18n="ext_scan">扫描</button>
             </div>
 
-            <p class="empty-hint" id="displayEmptyHint" data-i18n="ext_none">未检测到外接显示器，自动调光暂不可用</p>
+            <!-- 二次菜单 1：高级防误亮规则 -->
+            <details class="sec-menu" id="advRulesMenu">
+              <summary class="sec-menu-summary">
+                <span class="sec-menu-title" data-i18n="adv_rules_menu_title">高级防误亮规则</span>
+                <span class="sec-menu-meta" id="advRulesSummary">—</span>
+              </summary>
+              <div class="sec-menu-body">
+                <div class="rule-rows">
+                  <div class="rule-row">
+                    <div class="rule-copy">
+                      <div class="rule-title" data-i18n="clamshell_mode_title">合盖时继续自动开关灯</div>
+                      <div class="rule-desc" data-i18n="clamshell_mode_desc">关闭时，合上笔记本就关灯；打开后，合盖接外接显示器也照常自动开关灯</div>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="clamshellModeSwitch">
+                      <span class="switch-ui"></span>
+                    </label>
+                  </div>
 
-            <div id="displayControlsWrap" hidden>
-              <div class="display-pill-list" id="displayList"></div>
+                  <div class="rule-row">
+                    <div class="rule-copy">
+                      <div class="rule-title" data-i18n="lan_only_title">只在灯具所在网络自动控制</div>
+                      <div class="rule-desc" data-i18n="lan_only_desc">连不上灯具的局域网时，暂停自动开关灯</div>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="lanOnlySwitch">
+                      <span class="switch-ui"></span>
+                    </label>
+                  </div>
 
-              <div class="slider-group mt-sm">
-                <div class="slider-head">
-                  <span class="slider-label" data-i18n="ext_brightness">屏幕亮度</span>
-                  <div class="head-actions">
-                    <span class="meta-tag" id="displayManualChip" hidden data-i18n="display_manual_badge">屏幕手动中</span>
-                    <span class="slider-reading" id="displayBrightVal">—</span>
+                  <div class="rule-row">
+                    <div class="rule-copy">
+                      <div class="rule-title" data-i18n="remote_guard_title">远程控制时不自动开灯</div>
+                      <div class="rule-desc" data-i18n="remote_guard_desc">用 UU 远程、屏幕共享等远程连接时不开灯</div>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="remoteGuardSwitch">
+                      <span class="switch-ui"></span>
+                    </label>
                   </div>
                 </div>
-                <input type="range" class="lumi-slider slider-display" id="displayBrightSlider" data-no-busy="true" min="0" max="100" value="65">
-                <div class="card-status-foot" id="displaySectionModeFoot">
-                  <span class="status-note" id="displaySectionModeNote"></span>
-                  <button type="button" class="text-action-btn" id="displayRestoreBtn" hidden data-i18n="restore_auto_btn">恢复自动</button>
-                </div>
               </div>
-            </div>
+            </details>
 
-            <div class="rule-rows mt-sm">
-              <div class="rule-row">
-                <div class="rule-copy">
-                  <div class="rule-title" data-i18n="display_auto_switch_title">跟随环境光自动调节亮度</div>
-                  <div class="rule-desc" data-i18n="display_auto_switch_desc">根据环境照度变化平滑调节外接显示器亮度</div>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="displayAutoSwitch">
-                  <span class="switch-ui"></span>
-                </label>
+            <!-- 二次菜单 2：环境光亮度曲线（台灯 & 外接显示器） -->
+            <details class="sec-menu" id="curveSection">
+              <summary class="sec-menu-summary">
+                <span class="sec-menu-title" data-i18n="curve_card_title">环境光亮度曲线</span>
+                <span class="sec-menu-meta" id="curveMenuSummary">—</span>
+              </summary>
+              <div class="sec-menu-body">
+                <p class="card-sub" data-i18n="curve_card_sub">打开「随环境光调光」后，按环境光自动换算台灯和外接屏的亮度。</p>
+
+                <section class="curve-block" id="lampCurveBlock">
+                  <div class="perm-line">
+                    <h3 class="sub-heading" data-i18n="curve_lamp_title">台灯</h3>
+                    <span class="meta-tag" id="lampRecBadge">—</span>
+                  </div>
+                  <p class="card-sub mb-xs" id="lampRangeSummary"></p>
+                  <div class="curve-frame">
+                    <svg id="lampCurveSvg" viewBox="0 0 540 160" preserveAspectRatio="none"></svg>
+                  </div>
+                  <div class="three-col-sliders mt-sm">
+                    <div class="slider-group">
+                      <div class="slider-head">
+                        <span class="slider-label" data-i18n="min_bright">最低亮度</span>
+                        <span class="slider-reading" id="lampMinVal">20%</span>
+                      </div>
+                      <input type="range" class="lumi-slider slider-light" id="lampMinRange" data-no-busy="true" min="1" max="95" value="20">
+                    </div>
+                    <div class="slider-group">
+                      <div class="slider-head">
+                        <span class="slider-label" data-i18n="max_bright">最高亮度</span>
+                        <span class="slider-reading" id="lampMaxVal">95%</span>
+                      </div>
+                      <input type="range" class="lumi-slider slider-light" id="lampMaxRange" data-no-busy="true" min="5" max="100" value="95">
+                    </div>
+                    <div class="slider-group">
+                      <div class="slider-head">
+                        <span class="slider-label" data-i18n="bright_threshold">降到最低亮度的环境光</span>
+                        <span class="slider-reading" id="brightThresholdVal">130 lx</span>
+                      </div>
+                      <input type="range" class="lumi-slider slider-light" id="brightThresholdRange" data-no-busy="true" min="20" max="600" step="10" value="130">
+                    </div>
+                  </div>
+                </section>
+
+                <section class="curve-block" id="displayCurveBlock">
+                  <div class="perm-line">
+                    <h3 class="sub-heading" data-i18n="curve_display_title">外接显示器</h3>
+                    <span class="meta-tag" id="displayRecBadge">—</span>
+                  </div>
+                  <p class="card-sub mb-xs" id="displayRangeSummary"></p>
+                  <div class="curve-frame">
+                    <svg id="displayCurveSvg" viewBox="0 0 540 160" preserveAspectRatio="none"></svg>
+                  </div>
+                  <div class="three-col-sliders mt-sm">
+                    <div class="slider-group">
+                      <div class="slider-head">
+                        <span class="slider-label" data-i18n="min_bright">最低亮度</span>
+                        <span class="slider-reading" id="dispMinVal">15%</span>
+                      </div>
+                      <input type="range" class="lumi-slider slider-display" id="dispMinRange" data-no-busy="true" min="0" max="90" value="15">
+                    </div>
+                    <div class="slider-group">
+                      <div class="slider-head">
+                        <span class="slider-label" data-i18n="max_bright">最高亮度</span>
+                        <span class="slider-reading" id="dispMaxVal">95%</span>
+                      </div>
+                      <input type="range" class="lumi-slider slider-display" id="dispMaxRange" data-no-busy="true" min="10" max="100" value="95">
+                    </div>
+                    <div class="slider-group">
+                      <div class="slider-head">
+                        <span class="slider-label" data-i18n="max_lux">满亮环境光</span>
+                        <span class="slider-reading" id="dispMaxLuxVal">350 lx</span>
+                      </div>
+                      <input type="range" class="lumi-slider slider-display" id="dispMaxLuxRange" data-no-busy="true" min="80" max="1000" step="10" value="350">
+                    </div>
+                  </div>
+                </section>
               </div>
-
-              <div class="rule-row">
-                <div class="rule-copy">
-                  <div class="rule-title" data-i18n="display_gamma_title">硬件调光不可用时用软件调暗</div>
-                  <div class="rule-desc" data-i18n="display_gamma_desc">当外接屏或转接坞屏蔽硬件通道时自动回退柔和降亮</div>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="displayGammaSwitch">
-                  <span class="switch-ui"></span>
-                </label>
-              </div>
-            </div>
-
+            </details>
           </article>
         </div>
       </section>
 
-      <!-- ==================== TAB 5: 设置 (Preferences & Diagnostics) ==================== -->
+      <!-- ==================== TAB 5: 偏好设置 ==================== -->
       <section class="tab-panel" id="tab-settings" role="tabpanel" aria-labelledby="navBtnSettings">
         <header class="page-header">
           <div class="page-heading">
             <h1 data-i18n="settings_page_title">偏好设置</h1>
-            <p class="page-sub" data-i18n="settings_page_sub">语言、外观、菜单栏显示与系统诊断工具。</p>
+            <p class="page-sub" data-i18n="settings_page_sub">外观、菜单栏、启动和版本更新。</p>
           </div>
         </header>
 
         <div class="stack-cards">
+          <!-- Card 1: 界面与启动 -->
           <article class="card">
-            <h2 class="card-title" data-i18n="settings_appearance_title">界面与菜单栏</h2>
+            <h2 class="card-title" data-i18n="settings_appearance_title">界面与启动</h2>
             <div class="rule-rows mt-sm">
               <div class="rule-row">
                 <div class="rule-title" data-i18n="settings_lang_label">界面语言</div>
@@ -1323,17 +1224,6 @@
                 </div>
               </div>
 
-              <div class="rule-row">
-                <div class="rule-copy">
-                  <div class="rule-title" data-i18n="focus_menubar_title">在系统菜单栏显示剩余分钟</div>
-                  <div class="rule-desc" data-i18n="focus_menubar_desc">在菜单栏图标旁显示精简分钟数（如 24m），无秒级跳动干扰</div>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="settingsFocusMenubarSwitch">
-                  <span class="switch-ui"></span>
-                </label>
-              </div>
-
               <div class="rule-row" id="openAtLoginRow">
                 <div class="rule-copy">
                   <div class="rule-title" data-i18n="settings_login_item_title">登录时打开</div>
@@ -1344,20 +1234,21 @@
                   <span class="switch-ui"></span>
                 </label>
               </div>
-            </div>
-          </article>
 
-          <article class="card">
-            <h2 class="card-title" data-i18n="settings_diag_title">运行状态</h2>
-            <div class="tag-inline-row mt-sm" id="systemStatusPills"></div>
-            <div class="diag-actions-bar mt-md">
-              <div class="diag-btn-row">
-                <button type="button" class="btn btn-subtle" id="openLogBtn" data-no-busy="true" data-i18n="action_open_log">查看日志</button>
+              <div class="rule-row">
+                <div class="rule-copy">
+                  <div class="rule-title" data-i18n="focus_menubar_title">在系统菜单栏显示剩余分钟</div>
+                  <div class="rule-desc" data-i18n="focus_menubar_desc">在菜单栏图标旁显示精简分钟数（如 24m），无秒级跳动干扰</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="settingsFocusMenubarSwitch">
+                  <span class="switch-ui"></span>
+                </label>
               </div>
-              <button type="button" class="btn btn-danger-subtle" id="quitAppBtn" data-i18n="action_quit">退出 Lumi</button>
             </div>
           </article>
 
+          <!-- Card 2: 关于与更新 + 低调底部操作行 -->
           <article class="card" id="aboutCard">
             <div class="card-head-split">
               <h2 class="card-title" data-i18n="about_title">关于与更新</h2>
@@ -1386,6 +1277,10 @@
                 </label>
               </div>
             </div>
+            <div class="about-foot-bar">
+              <button type="button" class="btn btn-subtle btn-sm" id="openLogBtn" data-no-busy="true" data-i18n="action_open_log">查看日志</button>
+              <button type="button" class="btn btn-danger-subtle btn-sm" id="quitAppBtn" data-i18n="action_quit">退出 Lumi</button>
+            </div>
           </article>
         </div>
       </section>
@@ -1395,46 +1290,46 @@
     <div class="module-splash" id="moduleSplash" hidden>
       <div class="splash-brand">
         <svg class="lumi-halo-mark" viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-                  <defs>
-                    <clipPath id="splashBrandClip">
-                      <rect x="1" y="1" width="30" height="30" rx="7.6"/>
-                    </clipPath>
-                    <linearGradient id="splashBrandBg" x1="0%" y1="0%" x2="0%" y2="100%">
-                      <stop offset="0%" stop-color="#2A2441"/>
-                      <stop offset="48%" stop-color="#211D33"/>
-                      <stop offset="100%" stop-color="#171426"/>
-                    </linearGradient>
-                    <radialGradient id="splashBrandBloom" cx="50%" cy="50%" r="50%">
-                      <stop offset="0%" stop-color="#FFC247" stop-opacity="0.54"/>
-                      <stop offset="46%" stop-color="#FFA81C" stop-opacity="0.26"/>
-                      <stop offset="78%" stop-color="#E88B0A" stop-opacity="0.06"/>
-                      <stop offset="100%" stop-color="#E88B0A" stop-opacity="0"/>
-                    </radialGradient>
-                    <radialGradient id="splashBrandCorona" cx="50%" cy="50%" r="50%">
-                      <stop offset="0%" stop-color="#FFE38C" stop-opacity="0.58"/>
-                      <stop offset="58%" stop-color="#FFB528" stop-opacity="0.18"/>
-                      <stop offset="100%" stop-color="#FFB528" stop-opacity="0"/>
-                    </radialGradient>
-                    <radialGradient id="splashBrandOrb" cx="42%" cy="36%" r="64%">
-                      <stop offset="0%" stop-color="#FFF5C8"/>
-                      <stop offset="55%" stop-color="#FFBA2E"/>
-                      <stop offset="100%" stop-color="#E98F0D"/>
-                    </radialGradient>
-                    <linearGradient id="splashBrandStem" x1="0%" y1="0%" x2="0%" y2="100%">
-                      <stop offset="0%" stop-color="#FFF7E3"/>
-                      <stop offset="34%" stop-color="#F7F2E8"/>
-                      <stop offset="100%" stop-color="#E3DAC8"/>
-                    </linearGradient>
-                  </defs>
-                  <rect x="1" y="1" width="30" height="30" rx="7.6" fill="url(#splashBrandBg)"/>
-                  <g clip-path="url(#splashBrandClip)">
-                    <circle cx="16" cy="10.4" r="12.8" fill="url(#splashBrandBloom)"/>
-                    <circle cx="16" cy="10.4" r="6.8" fill="url(#splashBrandCorona)"/>
-                  </g>
-                  <circle cx="16" cy="10.4" r="3.45" fill="url(#splashBrandOrb)"/>
-                  <rect x="11.65" y="15.7" width="8.7" height="10.9" rx="4.35" fill="url(#splashBrandStem)"/>
-                  <rect x="1.5" y="1.5" width="29" height="29" rx="7.1" fill="none" stroke="var(--brand-mark-rim)" stroke-width="0.9"/>
-                </svg>
+          <defs>
+            <clipPath id="splashBrandClip">
+              <rect x="1" y="1" width="30" height="30" rx="7.6"/>
+            </clipPath>
+            <linearGradient id="splashBrandBg" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#2A2441"/>
+              <stop offset="48%" stop-color="#211D33"/>
+              <stop offset="100%" stop-color="#171426"/>
+            </linearGradient>
+            <radialGradient id="splashBrandBloom" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#FFC247" stop-opacity="0.54"/>
+              <stop offset="46%" stop-color="#FFA81C" stop-opacity="0.26"/>
+              <stop offset="78%" stop-color="#E88B0A" stop-opacity="0.06"/>
+              <stop offset="100%" stop-color="#E88B0A" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="splashBrandCorona" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#FFE38C" stop-opacity="0.58"/>
+              <stop offset="58%" stop-color="#FFB528" stop-opacity="0.18"/>
+              <stop offset="100%" stop-color="#FFB528" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="splashBrandOrb" cx="42%" cy="36%" r="64%">
+              <stop offset="0%" stop-color="#FFF5C8"/>
+              <stop offset="55%" stop-color="#FFBA2E"/>
+              <stop offset="100%" stop-color="#E98F0D"/>
+            </radialGradient>
+            <linearGradient id="splashBrandStem" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#FFF7E3"/>
+              <stop offset="34%" stop-color="#F7F2E8"/>
+              <stop offset="100%" stop-color="#E3DAC8"/>
+            </linearGradient>
+          </defs>
+          <rect x="1" y="1" width="30" height="30" rx="7.6" fill="url(#splashBrandBg)"/>
+          <g clip-path="url(#splashBrandClip)">
+            <circle cx="16" cy="10.4" r="12.8" fill="url(#splashBrandBloom)"/>
+            <circle cx="16" cy="10.4" r="6.8" fill="url(#splashBrandCorona)"/>
+          </g>
+          <circle cx="16" cy="10.4" r="3.45" fill="url(#splashBrandOrb)"/>
+          <rect x="11.65" y="15.7" width="8.7" height="10.9" rx="4.35" fill="url(#splashBrandStem)"/>
+          <rect x="1.5" y="1.5" width="29" height="29" rx="7.1" fill="none" stroke="var(--brand-mark-rim)" stroke-width="0.9"/>
+        </svg>
         <span class="splash-wordmark">Lumi</span>
         <button type="button" class="splash-ver" id="splashVerBtn" data-no-busy="true" title="版本与更新" data-i18n-title="version_entry_title">v—</button>
       </div>
@@ -1463,7 +1358,6 @@
     </div>
     <div class="module-flood" id="moduleFlood" aria-hidden="true"></div>
 
-    <!-- ==================== Accessible Slide-Over Drawer: 自动照明参数与规则 ==================== -->
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>
 

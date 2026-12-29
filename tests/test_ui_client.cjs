@@ -145,7 +145,6 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     'tab-lighting',
     'tab-rhythm',
     'tab-proximity',
-    'tab-proximityAdv',
     'tab-devices',
     'tab-settings',
     'moduleSplash',
@@ -157,33 +156,51 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     'homeRhythmSwitch',
     'openAutoDrawerBtn',
     'autoRulesSection',
+    'advRulesMenu',
+    'advRulesSummary',
     'curveSection',
+    'curveMenuSummary',
     'bleStateSeg',
     'sceneDailyBtn',
     'sceneWorkBtn',
     'sceneRestBtn',
     'lampManualChip',
     'homeDisplayCard',
+    'homeDisplayAutoSwitch',
     'homeDisplayRestoreBtn',
     'bleDeviceDropdown',
     'bleDeviceDropdownBtn',
     'bleDeviceDropdownMenu',
     'bleDeviceSelect',
+    'bleBackupMenu',
+    'bleBackupSummary',
     'bleBackupDeviceDropdown',
     'bleBackupDeviceDropdownBtn',
     'bleBackupDeviceDropdownMenu',
     'bleBackupDeviceSelect',
+    'bleMoreActionsMenu',
+    'bleMoreActionsSummary',
+    'bleAuthCard',
+    'bleAuthReadyBadge',
+    'bleDiagDetails',
+    'bleDiagSummary',
+    'bleAdvTimingMenu',
+    'bleAdvTimingSummary',
     'bleActiveRolePill',
     'bleSwitchSessionRoleBtn',
     'bleApproachDelayChips',
     'bleLockNowBtn',
     'bleAdvancedDetails',
     'rhythmCurveSvg',
+    'focusSecMenu',
+    'breakSecMenu',
     'focusStartBtn',
     'focusAutoCycleSwitch',
     'breakEnabledSwitch',
     'lampRhythmBadge',
     'mijiaSection',
+    'mijiaDiagMenu',
+    'mijiaDiagSummary',
     'mijiaLogoutBtn',
     'displaySection',
     'aboutCard',
@@ -251,6 +268,7 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     'popUpdateBar',
     'popUpdateText',
     'popUpdateBtn',
+    'footDashBtn',
     'popToast',
   ]) {
     assert.match(popoverHtml, new RegExp(`id="${id}"`), `popover.html missing #${id}`);
@@ -285,7 +303,6 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     'popFocusCard',
     'popFocusDurChips',
     'popBleStateSeg',
-    'footDashBtn',
   ]) {
     assert.doesNotMatch(popoverHtml, new RegExp(`id="${removedPopId}"`), `popover.html must not contain #${removedPopId}`);
   }
@@ -294,8 +311,8 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
     assert.doesNotMatch(src, /wireless_|pop_wireless_|menubar_show_min_battery|pop-w-row/, `${rel} must not contain leftover wireless identifiers`);
   }
 
-  // Popover brand & module open buttons must carry data-no-busy="true"
-  for (const id of ['popBrandBtn', 'popGlowOpenBtn', 'popGuardOpenBtn']) {
+  // Popover brand, module open & bottom dashboard buttons must carry data-no-busy="true"
+  for (const id of ['popBrandBtn', 'popGlowOpenBtn', 'popGuardOpenBtn', 'footDashBtn']) {
     assert.match(
       popoverHtml,
       new RegExp(`id="${id}"[^>]*data-no-busy="true"`),
@@ -326,7 +343,9 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
   assert.match(popCss, /linear-gradient\(135deg,\s*#F7B547\s+0%,\s*#D9781A\s+100%\)/i);
   assert.match(popCss, /linear-gradient\(135deg,\s*#5B8CFF\s+0%,\s*#3A55D4\s+100%\)/i);
   assert.doesNotMatch(popCss, /\.pop-footer\b/, 'popover.css must not include legacy sticky footer');
+  assert.match(popCss, /\.pop-open-btn\b/, 'popover.css must style bottom #footDashBtn (.pop-open-btn)');
   assert.match(popoverHtml, /id="moreDashBtn"/, 'popover.html missing #moreDashBtn');
+  assert.match(popoverHtml, /id="footDashBtn"/, 'popover.html missing #footDashBtn');
   for (const id of ['lampSyncStateBtn', 'lightGroupsSection', 'newLightGroupBtn', 'groupComposerBox', 'groupComposerDevices', 'lightGroupsList']) {
     assert.match(indexHtml, new RegExp(`id="${id}"`), `index.html missing #${id}`);
   }
@@ -339,7 +358,7 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
       `popover.html slider #${id} must carry data-no-busy="true"`,
     );
   }
-  for (const id of ['lampBrightSlider', 'lampCtSlider', 'homeDisplayBrightSlider', 'displayBrightSlider']) {
+  for (const id of ['lampBrightSlider', 'lampCtSlider', 'homeDisplayBrightSlider']) {
     assert.match(
       indexHtml,
       new RegExp(`id="${id}"[^>]*data-no-busy="true"`),
@@ -403,34 +422,84 @@ test('app.js and popover.js compile cleanly and v1.4.0 UI hooks + copy invariant
   assert.doesNotMatch(popCss, /\.pop-root[\s\S]*?min-height:\s*100vh/, 'popover.css must not apply min-height: 100vh to .pop-root');
   assert.doesNotMatch(popJs, /extra\s*=\s*menuOpen\s*\?\s*132/, 'popover.js reportHeight must use minimum height guard instead of additive menu slack');
 
-  // F1/F2/F5/F8 HTML hooks & secondary range sliders data-no-busy="true"
+  // F1/F2/F5/F8 HTML hooks, 10 pruned controls removed, & secondary menus collapsed by default
   for (const id of [
     'rhythmStagesDetails',
     'rhythmStagesSummary',
+    'focusSecMenu',
     'focusAdvancedDetails',
     'focusDetailsSummary',
+    'breakSecMenu',
     'breakAdvancedDetails',
     'breakDetailsSummary',
-    'lampModeDetails',
-    'lampModeCurrentBadge',
     'openAtLoginRow',
     'openAtLoginSwitch',
+    'openLogBtn',
     'quitAppBtn',
   ]) {
-    assert.match(indexHtml, new RegExp(`id="${id}"`), `index.html missing F1/F2 hook #${id}`);
+    assert.match(indexHtml, new RegExp(`id="${id}"`), `index.html missing hook #${id}`);
   }
-  // Tab 2: Focus / Break are full-width split cards (main + always-visible rules), no nested <details>
+  for (const prunedId of [
+    'navBtnProximityAdv',
+    'tab-proximityAdv',
+    'bleUnlockModeRow',
+    'bleUnlockModeSeg',
+    'bleLockMethodRow',
+    'bleLockMethodSeg',
+    'bleScanMinChips',
+    'bleNotifyLockSwitch',
+    'bleAwayLockGuardSwitch',
+    'bleAwayLockGuardIntervalRow',
+    'bleAwayLockGuardIntervalChips',
+    'bleEventScriptSwitch',
+    'bleScriptRow',
+    'lampModeDetails',
+    'lampModeGrid',
+    'lampModeCurrentBadge',
+    'displayGammaSwitch',
+    'displayBrightSlider',
+    'displayManualChip',
+    'displayRestoreBtn',
+    'displayAutoSwitch',
+    'breakNaturalResetChips',
+    'cueGlowCard',
+    'systemStatusPills',
+  ]) {
+    assert.doesNotMatch(indexHtml, new RegExp(`id="${prunedId}"`), `index.html must not contain pruned #${prunedId}`);
+  }
+  for (const secMenuId of [
+    'focusSecMenu',
+    'breakSecMenu',
+    'rhythmStagesDetails',
+    'mijiaDiagMenu',
+    'advRulesMenu',
+    'curveSection',
+    'bleBackupMenu',
+    'bleMoreActionsMenu',
+    'bleAuthCard',
+    'bleDiagDetails',
+    'bleAdvTimingMenu',
+  ]) {
+    const tagM = indexHtml.match(new RegExp(`<details\\b[^>]*id="${secMenuId}"[^>]*>`));
+    assert.ok(tagM, `index.html #${secMenuId} must be a <details> secondary menu`);
+    assert.doesNotMatch(tagM[0], /\bopen\b/, `index.html #${secMenuId} must be collapsed by default (no open attribute)`);
+  }
+  // Tab 2: Focus / Break are clean single-column cards with collapsed <details class="sec-menu">
   for (const cardId of ['focusMainCard', 'breakMainCard']) {
     const startIdx = indexHtml.indexOf(`id="${cardId}"`);
     const endIdx = indexHtml.indexOf('</article>', startIdx);
     const cardHtml = indexHtml.slice(startIdx, endIdx);
-    assert.match(cardHtml, /class="wellness-split"/, `#${cardId} must use .wellness-split layout`);
-    assert.match(cardHtml, /class="wellness-rules"/, `#${cardId} must expose an always-visible .wellness-rules column`);
-    assert.doesNotMatch(cardHtml, /<details\b/, `#${cardId} must not nest collapsible <details>`);
+    assert.doesNotMatch(cardHtml, /class="wellness-split"/, `#${cardId} must not use 2-column .wellness-split`);
+    assert.match(cardHtml, /<details\s+class="sec-menu"/, `#${cardId} must tuck secondary rules into <details class="sec-menu">`);
   }
   assert.doesNotMatch(indexHtml, /class="two-col-grid wellness-grid"/, 'Focus/Break must not sit in a half-width two-column grid');
   const dashCss = fs.readFileSync(path.join(uiDir, 'styles.css'), 'utf8');
   assert.match(dashCss, /\.inline-num-input::-webkit-inner-spin-button/, 'styles.css must hide native spin arrows on #focusCustomMinInput');
+  assert.match(dashCss, /#focusPresetRow[\s\S]*?flex-wrap:\s*wrap/, 'styles.css #focusPresetRow must wrap cleanly inside .focus-hero-box');
+  assert.doesNotMatch(dashCss, /#focusPresetRow\s*\{[^}]*flex-wrap:\s*nowrap/, 'styles.css #focusPresetRow must not force nowrap overflow');
+  assert.match(dashCss, /\.focus-hero-box[\s\S]*?overflow:\s*hidden/, 'styles.css .focus-hero-box must guard against horizontal overflow');
+  assert.match(dashCss, /\.desk-grid\.has-display[\s\S]*?align-items:\s*start/, 'styles.css .desk-grid.has-display must use align-items: start without empty vertical voids');
+  assert.doesNotMatch(dashCss, /#homeDisplayCard\s+\.slider-group\.compact-slider\s*\{[^}]*margin:\s*auto\s+0/, 'styles.css #homeDisplayCard slider must not stretch with margin: auto 0');
   for (const [htmlName, htmlContent] of [['index.html', indexHtml], ['popover.html', popoverHtml]]) {
     const rangeInputs = [...htmlContent.matchAll(/<input\b[^>]*type="range"[^>]*>/g)];
     assert.ok(rangeInputs.length > 0, `${htmlName} should contain range sliders`);
@@ -543,6 +612,7 @@ function createDomTestHarness(htmlRel, jsRel, fetchHandler) {
       this.classList = new MockClassList(this);
       this.style = { setProperty(k, v) { this[k] = String(v); } };
       this.hidden = false;
+      this.open = false;
       this.disabled = false;
       this.checked = false;
       this.selected = false;
@@ -565,6 +635,7 @@ function createDomTestHarness(htmlRel, jsRel, fetchHandler) {
       else if (k === 'class') this.classList._syncFromAttr(sv);
       else if (k === 'value') this.value = sv;
       else if (k === 'hidden') this.hidden = true;
+      else if (k === 'open') this.open = true;
       else if (k === 'disabled') this.disabled = true;
     }
     getAttribute(k) {
@@ -574,6 +645,7 @@ function createDomTestHarness(htmlRel, jsRel, fetchHandler) {
     }
     hasAttribute(k) {
       if (k === 'hidden') return !!this.hidden;
+      if (k === 'open') return !!this.open;
       if (k === 'disabled') return !!this.disabled;
       return Object.prototype.hasOwnProperty.call(this.attributes, k);
     }
@@ -595,6 +667,7 @@ function createDomTestHarness(htmlRel, jsRel, fetchHandler) {
       while (cur) {
         const list = (cur.listeners && cur.listeners[ev.type]) || [];
         for (const fn of list) fn.call(cur, ev);
+        if (typeof cur['on' + ev.type] === 'function') cur['on' + ev.type].call(cur, ev);
         if (ev._stopped) break;
         cur = cur.parentNode;
       }
@@ -799,7 +872,7 @@ function createDomTestHarness(htmlRel, jsRel, fetchHandler) {
 function makeBaseState(overrides = {}) {
   return Object.assign({
     ok: true,
-    version: '2.0.0',
+    version: '2.1.0',
     language: 'zh',
     resolved_language: 'zh',
     ui_theme: 'light',
@@ -837,7 +910,7 @@ function makeBaseState(overrides = {}) {
     auto_update_enabled: true,
     update: {
       state: 'idle',
-      current_version: '2.0.0',
+      current_version: '2.1.0',
       latest_version: null,
       release_notes: '',
       release_url: null,
@@ -909,17 +982,38 @@ test('app.js sliders prevent dragging leaks, separate dispBright keys, redraw SV
   await h.flushMicrotasks();
   assert.equal(requests.filter(r => r.url === '/api/state').length, beforeDispRef + 1);
 
-  // 3. homeDisplayBrightSlider and displayBrightSlider do NOT cancel each other's debounce timers
+  // 3. homeDisplayBrightSlider commits cleanly, #homeDisplayAutoSwitch toggles display_auto_brightness_enabled, and #goDisplayTabBtn opens #curveSection
+  requests.length = 0;
+  const homeDispAuto = h.doc.getElementById('homeDisplayAutoSwitch');
+  assert.equal(homeDispAuto.checked, true);
+  assert.equal(h.doc.getElementById('homeDisplayModeNote').textContent, '跟随环境光');
+  homeDispAuto.checked = false;
+  homeDispAuto.dispatchEvent({ type: 'change' });
+  await h.flushMicrotasks();
+  assert.ok(requests.some(r => r.url === '/api/config' && r.body.display_auto_brightness_enabled === false));
+  assert.equal(h.doc.getElementById('homeDisplayModeNote').textContent, '手动控制');
+  homeDispAuto.checked = true;
+  homeDispAuto.dispatchEvent({ type: 'change' });
+  await h.flushMicrotasks();
+  assert.equal(h.doc.getElementById('homeDisplayModeNote').textContent, '跟随环境光');
+
   requests.length = 0;
   const homeDisp = h.doc.getElementById('homeDisplayBrightSlider');
-  const devDisp = h.doc.getElementById('displayBrightSlider');
   homeDisp.value = '44';
   homeDisp.dispatchEvent({ type: 'input' });
-  devDisp.value = '77';
-  devDisp.dispatchEvent({ type: 'input' });
   await h.flushAllTimers();
   const dispPosts = requests.filter(r => r.url === '/api/display_brightness').map(r => r.body.brightness);
-  assert.deepEqual(dispPosts.sort(), [44, 77]);
+  assert.deepEqual(dispPosts, [44]);
+
+  // #goDisplayTabBtn jumps to devices and auto-opens #curveSection + renders both curves
+  assert.equal(h.doc.getElementById('curveSection').open, false);
+  h.doc.getElementById('lampCurveSvg').innerHTML = '';
+  h.doc.getElementById('displayCurveSvg').innerHTML = '';
+  h.doc.getElementById('goDisplayTabBtn').dispatchEvent({ type: 'click' });
+  assert.equal(h.doc.getElementById('tab-devices').classList.contains('active'), true);
+  assert.equal(h.doc.getElementById('curveSection').open, true);
+  assert.match(h.doc.getElementById('lampCurveSvg').innerHTML, /polyline/);
+  assert.match(h.doc.getElementById('displayCurveSvg').innerHTML, /polyline/);
 
   // 4. Rhythm <input type="time"> ignores input and commits on change; range updates curve live
   requests.length = 0;
@@ -1051,12 +1145,13 @@ test('popover.js brand dashboard entry, focus pill lifecycle, retry .finally() &
   assert.equal(banBtn.textContent, '重试');
   failStateGet = false;
 
-  // 2. #popBrandBtn click & Enter open full dashboard (tab: null), and #popGlowOpenBtn sets lamp + lux tooltip
+  // 2. #popBrandBtn (click & Enter) and bottom #footDashBtn open full dashboard (tab: null), and #popGlowOpenBtn sets lamp + lux tooltip
   assert.match(h.doc.getElementById('popGlowOpenBtn').getAttribute('title'), /Lumi Lamp · 环境光 50 lx/);
   h.doc.getElementById('popBrandBtn').dispatchEvent({ type: 'click' });
   h.doc.getElementById('popBrandBtn').dispatchEvent({ type: 'keydown', key: 'Enter' });
+  h.doc.getElementById('footDashBtn').dispatchEvent({ type: 'click' });
   await h.flushMicrotasks();
-  assert.equal(actions.filter(a => a.action === 'open_dashboard' && a.tab === null).length, 2);
+  assert.equal(actions.filter(a => a.action === 'open_dashboard' && a.tab === null).length, 3);
 
   // 3. #popFocusPillBtn reflects target/default minutes and cycles idle -> running -> paused -> running -> resting -> stop
   assert.equal(h.doc.getElementById('popFocusLabel').textContent, '专注 25m');
@@ -1894,7 +1989,7 @@ test('v2.0 Popover two-gradient-card (光感 / 随身): #popGlowOpenBtn, #popGua
 
 test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) and Popover (#popUpdateBar)', async () => {
   const appState = makeBaseState({
-    version: '2.0.0',
+    version: '2.1.0',
     auto_update_enabled: true,
   });
   const appActions = [];
@@ -1916,7 +2011,7 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
       if (body.action === 'update_check') {
         appState.update = Object.assign({}, appState.update, {
           state: 'available',
-          latest_version: '2.1.0',
+          latest_version: '2.2.0',
           total_bytes: 19293798,
           release_notes: '<b>HTML tag literal</b>\n• 修复合盖锁屏',
         });
@@ -1942,7 +2037,7 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
   await appH.flushMicrotasks();
 
   // 1. Initial idle state
-  assert.equal(appH.doc.getElementById('aboutVersionTag').textContent, 'v2.0.0');
+  assert.equal(appH.doc.getElementById('aboutVersionTag').textContent, 'v2.1.0');
   assert.equal(appH.doc.getElementById('footUpdateBadge').hidden, true);
   assert.equal(appH.doc.getElementById('updateProgressWrap').hidden, true);
   assert.equal(appH.doc.getElementById('updateNotesBox').hidden, true);
@@ -1962,7 +2057,7 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
   await appH.flushMicrotasks();
   assert.ok(appActions.some(a => a.action === 'update_check'));
   assert.equal(appH.doc.getElementById('footUpdateBadge').hidden, false);
-  assert.equal(appH.doc.getElementById('footUpdateBadge').textContent, 'v2.1.0 新版本');
+  assert.equal(appH.doc.getElementById('footUpdateBadge').textContent, 'v2.2.0 新版本');
   assert.equal(appH.doc.getElementById('updateActionBtn').textContent, '下载更新');
   assert.equal(appH.doc.getElementById('updateNotesBox').hidden, false);
   assert.match(appH.doc.getElementById('updateNotesBox').textContent, /<b>HTML tag literal<\/b>/);
@@ -2002,7 +2097,7 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
   appState.update.can_install = true;
   appH.win.__lbRefresh();
   await appH.flushMicrotasks();
-  assert.equal(appH.doc.getElementById('footUpdateBadge').textContent, 'v2.1.0 可安装');
+  assert.equal(appH.doc.getElementById('footUpdateBadge').textContent, 'v2.2.0 可安装');
   assert.equal(appH.doc.getElementById('updateActionBtn').textContent, '安装并重启');
 
   // Clicking #footUpdateBadge navigates to settings tab
@@ -2029,7 +2124,7 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
   assert.equal(appH.doc.getElementById('updateActionBtn').disabled, false);
 
   // 7. Popover #popUpdateBar visibility & actions across update states
-  const popState = makeBaseState({ version: '2.0.0' });
+  const popState = makeBaseState({ version: '2.1.0' });
   const popActions = [];
   const popH = createDomTestHarness('popover.html', 'popover.js', async (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : null;
@@ -2050,13 +2145,13 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
 
   popState.update = Object.assign({}, popState.update, {
     state: 'downloading',
-    latest_version: '2.1.0',
+    latest_version: '2.2.0',
     progress: 0.6,
   });
   popH.win.__lbRefresh();
   await popH.flushMicrotasks();
   assert.equal(popH.doc.getElementById('popUpdateBar').hidden, false);
-  assert.match(popH.doc.getElementById('popUpdateText').textContent, /v2\.1\.0.*60%/);
+  assert.match(popH.doc.getElementById('popUpdateText').textContent, /v2\.2\.0.*60%/);
   assert.equal(popH.doc.getElementById('popUpdateBtn').textContent, '查看更新');
   popH.doc.getElementById('popUpdateBtn').dispatchEvent({ type: 'click' });
   await popH.flushMicrotasks();
@@ -2065,7 +2160,7 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
   popActions.length = 0;
   popState.update = Object.assign({}, popState.update, {
     state: 'ready',
-    latest_version: '2.1.0',
+    latest_version: '2.2.0',
     can_install: true,
   });
   popH.win.__lbRefresh();
@@ -2075,4 +2170,163 @@ test('v2.0 Auto-Update UI lifecycle in Dashboard (#aboutCard, #footUpdateBadge) 
   popH.doc.getElementById('popUpdateBtn').dispatchEvent({ type: 'click' });
   await popH.flushMicrotasks();
   assert.ok(popActions.some(a => a.action === 'update_install'));
+});
+
+test('Single-page 随身 consolidation, secondary menu collapsed defaults, smart bleAuth/bleBackup open, and zh/en summaries', async () => {
+  // 1. All-ready BLE state without backup device -> EVERY secondary menu stays collapsed on initial load
+  const readyState = makeBaseState({
+    lan_configured: true,
+    clamshell_mode_enabled: false,
+    auto_lan_only: true,
+    block_remote_unlock: true,
+    min_brightness: 25,
+    max_brightness: 85,
+    display_min_brightness: 20,
+    display_max_brightness: 90,
+    focus_light_enabled: true,
+    focus_target_ct: 5000,
+    focus_auto_rest: true,
+    focus_rest_minutes: 5,
+    focus_auto_cycle: true,
+    break_duration_seconds: 20,
+    cue_daytime_glow_enabled: true,
+    ble: {
+      enabled: true,
+      paused: false,
+      device_uuid: 'ble-1',
+      device_name: 'iPhone',
+      backup_device_uuid: null,
+      backup_device_name: null,
+      bluetooth_state: 'poweredOn',
+      auto_unlock_enabled: true,
+      auto_lock_enabled: true,
+      has_password: true,
+      password_readable: true,
+      accessibility_trusted: true,
+      sleep_display_on_lock: true,
+      pause_now_playing: true,
+      passive_mode: false,
+      unlock_rssi: -60,
+      lock_rssi: -80,
+      approach_delay: 1,
+      lock_delay: 5,
+      signal_timeout: 60,
+      discovered_devices: [],
+    },
+  });
+  const h = createDomTestHarness('index.html', 'app.js', async (url) => {
+    if (url === '/api/state') return response(readyState);
+    return response({ ok: true, state: readyState });
+  });
+  await h.flushMicrotasks();
+
+  for (const id of [
+    'focusSecMenu',
+    'breakSecMenu',
+    'rhythmStagesDetails',
+    'mijiaDiagMenu',
+    'advRulesMenu',
+    'curveSection',
+    'bleBackupMenu',
+    'bleMoreActionsMenu',
+    'bleAuthCard',
+    'bleDiagDetails',
+    'bleAdvTimingMenu',
+  ]) {
+    assert.equal(h.doc.getElementById(id).open, false, `Expected #${id} collapsed on ready initial load`);
+  }
+
+  // Verify live Chinese summaries
+  assert.equal(h.doc.getElementById('bleAuthReadyBadge').textContent, '✓ 已就绪');
+  assert.equal(h.doc.getElementById('bleAuthReadyBadge').classList.contains('ok'), true);
+  assert.equal(h.doc.getElementById('focusDetailsSummary').textContent, '5000K · 休息 5 分钟 · 循环');
+  assert.equal(h.doc.getElementById('breakDetailsSummary').textContent, '看远处 20 秒 · 微光开启');
+  assert.equal(h.doc.getElementById('mijiaDiagSummary').textContent, '局域网 · 在线');
+  assert.equal(h.doc.getElementById('advRulesSummary').textContent, '合盖关灯 · 仅限同局域网 · 远控防亮');
+  assert.equal(h.doc.getElementById('curveMenuSummary').textContent, '台灯 25%–85% · 外接屏 20%–90%');
+  assert.match(h.doc.getElementById('bleBackupSummary').textContent, /未设置/);
+  assert.equal(h.doc.getElementById('bleMoreActionsSummary').textContent, '关闭显示器 · 暂停媒体');
+  assert.equal(h.doc.getElementById('bleDiagSummary').textContent, '靠近 -60 dBm · 离开 -80 dBm · 离开 5 秒锁屏');
+  assert.equal(h.doc.getElementById('bleAdvTimingSummary').textContent, '确认 1 秒 · 断连 1 分钟');
+
+  // Opening #curveSection fires toggle listener and immediately renders both SVGs
+  const lampSvg = h.doc.getElementById('lampCurveSvg');
+  const dispSvg = h.doc.getElementById('displayCurveSvg');
+  lampSvg.innerHTML = '';
+  dispSvg.innerHTML = '';
+  const curveSec = h.doc.getElementById('curveSection');
+  curveSec.open = true;
+  curveSec.dispatchEvent({ type: 'toggle' });
+  assert.match(lampSvg.innerHTML, /polyline/);
+  assert.match(dispSvg.innerHTML, /polyline/);
+
+  // Deep-link legacy aliases ("proximityAdv", "proximity_adv", "ble_advanced") route to proximity & open #bleDiagDetails
+  for (const legacyTab of ['proximityAdv', 'proximity_adv', 'ble_advanced']) {
+    h.doc.getElementById('bleDiagDetails').open = false;
+    h.win.__lbSelectTab(legacyTab);
+    assert.equal(h.doc.getElementById('tab-proximity').classList.contains('active'), true);
+    assert.equal(h.doc.getElementById('bleDiagDetails').open, true);
+  }
+
+  // Permission revocation transitions #bleAuthCard open automatically & shows banner jump; restoring collapses it
+  readyState.ble.accessibility_trusted = false;
+  h.win.__lbRefresh();
+  await h.flushMicrotasks();
+  assert.equal(h.doc.getElementById('bleAuthReadyBadge').textContent, '待配置');
+  assert.equal(h.doc.getElementById('bleAuthReadyBadge').classList.contains('warn'), true);
+  assert.equal(h.doc.getElementById('bleAuthCard').open, true);
+
+  // User manually closes #bleAuthCard, then clicks banner action -> opens #bleAuthCard & jumps to proximity
+  h.doc.getElementById('bleAuthCard').open = false;
+  h.win.__lbSelectTab('lighting');
+  assert.equal(h.doc.getElementById('statusBanner').hidden, false);
+  h.doc.getElementById('bannerActionBtn').dispatchEvent({ type: 'click' });
+  await h.flushAllTimers();
+  assert.equal(h.doc.getElementById('tab-proximity').classList.contains('active'), true);
+  assert.equal(h.doc.getElementById('bleAuthCard').open, true);
+
+  // Granting Accessibility transitions authReady true -> collapses #bleAuthCard to 1 clean line
+  readyState.ble.accessibility_trusted = true;
+  h.win.__lbRefresh();
+  await h.flushMicrotasks();
+  assert.equal(h.doc.getElementById('bleAuthReadyBadge').textContent, '✓ 已就绪');
+  assert.equal(h.doc.getElementById('bleAuthCard').open, false);
+
+  // Switch to English -> zero CJK characters in any summary meta
+  readyState.language = 'en';
+  readyState.resolved_language = 'en';
+  h.win.__lbRefresh();
+  await h.flushMicrotasks();
+  const cjkRe = /[\u4e00-\u9fff]/;
+  for (const sumId of [
+    'bleAuthReadyBadge',
+    'focusDetailsSummary',
+    'breakDetailsSummary',
+    'mijiaDiagSummary',
+    'advRulesSummary',
+    'curveMenuSummary',
+    'bleBackupSummary',
+    'bleMoreActionsSummary',
+    'bleDiagSummary',
+    'bleAdvTimingSummary',
+  ]) {
+    const txt = h.doc.getElementById(sumId).textContent;
+    assert.ok(txt.length > 0 && !cjkRe.test(txt), `Unexpected CJK in English #${sumId}: ${txt}`);
+  }
+
+  // 2. Initial load with backup_device_uuid configured auto-opens #bleBackupMenu ONCE without overriding later user collapse
+  const withBackupState = makeBaseState({
+    ble: Object.assign({}, readyState.ble, {
+      backup_device_uuid: 'ble-2',
+      backup_device_name: 'Apple Watch',
+    }),
+  });
+  const h2 = createDomTestHarness('index.html', 'app.js', async () => response(withBackupState));
+  await h2.flushMicrotasks();
+  assert.equal(h2.doc.getElementById('bleBackupMenu').open, true);
+  assert.equal(h2.doc.getElementById('bleBackupSummary').textContent, 'Apple Watch');
+  h2.doc.getElementById('bleBackupMenu').open = false;
+  h2.win.__lbRefresh();
+  await h2.flushMicrotasks();
+  assert.equal(h2.doc.getElementById('bleBackupMenu').open, false);
 });

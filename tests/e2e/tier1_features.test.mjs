@@ -4,6 +4,9 @@ import { MockUIServer } from "./server_harness.mjs";
 import { CdpBrowser, checkChromeAvailability } from "./cdp_client.mjs";
 import {
   VIEWPORTS,
+  DASHBOARD_TABS,
+  SECONDARY_MENU_IDS,
+  PRUNED_UI_IDS,
   INCLUDE_M1,
   sleep,
   openDashboard,
@@ -55,7 +58,9 @@ describe(
           brightPct: document.getElementById("popBrightSlider").style.getPropertyValue("--pct"),
           ctVal: document.getElementById("popCtVal").textContent.trim(),
           guardTitle: document.getElementById("popGuardOpenBtn").textContent.trim(),
-          noLegacyFooter: document.getElementById("footDashBtn") === null,
+          noLegacyFooter: document.querySelector(".pop-footer") === null,
+          footDashVisible: !document.getElementById("footDashBtn").hidden,
+          footDashText: document.getElementById("footDashBtn").textContent.replace(/\\s+/g, " ").trim(),
         })`);
         assert.equal(snap.glowTitle, "光感");
         assert.ok(snap.glowTooltip.includes("米家屏幕挂灯 1S") && snap.glowTooltip.includes("65 lx"));
@@ -71,6 +76,13 @@ describe(
         assert.equal(snap.ctVal, "4200K");
         assert.equal(snap.guardTitle, "随身");
         assert.equal(snap.noLegacyFooter, true);
+        assert.equal(snap.footDashVisible, true);
+        assert.ok(snap.footDashText.includes("打开完整面板"));
+
+        await page.click("#footDashBtn");
+        await sleep(80);
+        const uiLog = await server.testGetLog();
+        assert.ok(uiLog.some((e) => e.action === "open_dashboard" && e.body?.tab === null));
         page.assertZeroErrors("T1-01");
       } finally {
         await page.close();
@@ -283,10 +295,27 @@ describe(
 
     // ==================== REQ-2: Dashboard Nav & Auto Rules ====================
 
-    it("T1-07: Dashboard all 6 sidebar tabs switch .tab-panel.active, and settings hides module sub-nav", async () => {
+    it("T1-07: Dashboard all 5 sidebar tabs switch .tab-panel.active, secondary menus collapse by default, and pruned controls stay absent", async () => {
       const page = await openDashboard(browser, server);
       try {
-        for (const tab of ["rhythm", "devices", "proximity", "proximityAdv", "settings", "lighting"]) {
+        // Verify all 10+ pruned UI IDs are absent and all 11 secondary menus start collapsed on fresh open
+        const audit = await page.evaluate(`({
+          presentPruned: ${JSON.stringify(PRUNED_UI_IDS)}.filter((id) => document.getElementById(id) !== null),
+          uncollapsedMenus: ${JSON.stringify(SECONDARY_MENU_IDS)}.filter((id) => {
+            const el = document.getElementById(id);
+            return !el || el.tagName !== "DETAILS" || el.open !== false;
+          }),
+          guardNavCount: document.querySelectorAll('.nav-btn[data-module="guard"]').length,
+        })`);
+        assert.deepEqual(audit.presentPruned, [], `Pruned UI IDs still present: ${audit.presentPruned.join(", ")}`);
+        assert.deepEqual(
+          audit.uncollapsedMenus,
+          [],
+          `Secondary <details> menus missing or not collapsed by default: ${audit.uncollapsedMenus.join(", ")}`,
+        );
+        assert.equal(audit.guardNavCount, 1, "Expected single-page 随身 nav button");
+
+        for (const tab of ["rhythm", "devices", "proximity", "settings", "lighting"]) {
           await gotoTab(page, tab);
           await page.waitFor(
             `document.getElementById("tab-${tab}").classList.contains("active")`,
@@ -304,6 +333,7 @@ describe(
             assert.equal(subNavHidden, true, "Expected settings tab to hide all module sub-nav buttons");
           }
         }
+        assert.equal(DASHBOARD_TABS.length, 5);
         page.assertZeroErrors("T1-07");
       } finally {
         await page.close();
@@ -325,23 +355,31 @@ describe(
       }
     });
 
-    it("T1-09: #openAutoDrawerBtn navigates to #tab-devices (#autoRulesSection & #curveSection) and renders curves", async () => {
+    it("T1-09: #openAutoDrawerBtn navigates to #tab-devices with collapsed #curveSection, and opening #curveSection renders curves", async () => {
       const page = await openDashboard(browser, server);
       try {
         await page.click("#openAutoDrawerBtn");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")', {
           label: "tab-devices active",
         });
+        assert.equal(
+          await page.evaluate(`document.getElementById("curveSection").open || document.getElementById("advRulesMenu").open`),
+          false,
+          "Expected #curveSection and #advRulesMenu to stay collapsed on primary arrival",
+        );
+
+        await page.click("#curveSection > summary");
+        await page.waitFor('document.getElementById("curveSection").open === true');
         const snap = await page.evaluate(`({
           noLegacyDrawer: document.getElementById("autoRulesDrawer") === null,
           rulesVisible: Boolean(document.getElementById("autoRulesSection")) && !document.getElementById("autoRulesSection").hidden,
-          curvesVisible: Boolean(document.getElementById("curveSection")) && !document.getElementById("curveSection").hidden,
+          curvesOpen: document.getElementById("curveSection").open === true,
           lampSvgChildren: document.getElementById("lampCurveSvg")?.children.length || 0,
           dispSvgChildren: document.getElementById("displayCurveSvg")?.children.length || 0,
         })`);
         assert.equal(snap.noLegacyDrawer, true);
         assert.equal(snap.rulesVisible, true);
-        assert.equal(snap.curvesVisible, true);
+        assert.equal(snap.curvesOpen, true);
         assert.ok(snap.lampSvgChildren > 0, "Expected #lampCurveSvg to have rendered primitives");
         assert.ok(snap.dispSvgChildren > 0, "Expected #displayCurveSvg to have rendered primitives");
         page.assertZeroErrors("T1-09");
@@ -373,14 +411,18 @@ describe(
       }
     });
 
-    it("T1-11: #autoRulesSection switches persist lock_sleep, clamshell_mode, lan_only, and remote_guard", async () => {
+    it("T1-11: #autoRulesSection primary #lockSleepSwitch and #advRulesMenu switches persist config", async () => {
       const page = await openDashboard(browser, server);
       try {
         await page.click("#openAutoDrawerBtn");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+        assert.equal(await page.evaluate(`document.getElementById("advRulesMenu").open`), false);
 
+        await page.click("#lockSleepSwitch");
+        await page.waitFor('!window.LumiClient.isBusy()');
+
+        await ensureDetailsOpenFor(page, "#clamshellModeSwitch");
         for (const sel of [
-          "#lockSleepSwitch",
           "#clamshellModeSwitch",
           "#lanOnlySwitch",
           "#remoteGuardSwitch",
@@ -402,9 +444,13 @@ describe(
 
     // ==================== REQ-3: Lighting Curves, Sliders & Display ====================
 
-    it("T1-12: Dashboard #lampPowerBtn, sliders (pointer drag + value), scenes, and #lampModeGrid update state", async () => {
+    it("T1-12: Dashboard #lampPowerBtn, sliders (pointer drag + value), and unified scenes update state (pruned #lampModeDetails absent)", async () => {
       const page = await openDashboard(browser, server);
       try {
+        assert.equal(
+          await page.evaluate(`document.getElementById("lampModeDetails") === null && document.getElementById("lampModeGrid") === null`),
+          true,
+        );
         await page.dragRangeToRatio("#lampBrightSlider", 0.3);
         await page.waitFor('!window.LumiClient.isBusy()');
         const draggedVal = Number(
@@ -424,12 +470,9 @@ describe(
 
         await page.click("#sceneDailyBtn");
         await page.waitFor('document.getElementById("sceneDailyBtn").classList.contains("active")');
-
-        await ensureDetailsOpenFor(page, "#lampModeGrid");
-        await page.click('#lampModeGrid [data-mode="2"], #lampModeGrid button:nth-child(2)');
         await page.waitFor('!window.LumiClient.isBusy()');
         st = await server.apiGet("/api/state");
-        assert.equal(st.data.last_known_mode, 2);
+        assert.equal(st.data.active_scene, "daily");
 
         await page.click("#lampPowerBtn");
         await page.waitFor(
@@ -460,21 +503,54 @@ describe(
         const st = await server.apiGet("/api/state");
         assert.equal(st.data.last_display_brightness, 44);
         assert.equal(st.data.manual_display_brightness_override, true);
+
+        // Verify #homeDisplayCard compact flow (zero empty white void stretching) & #homeDisplayAutoSwitch toggle
+        const dispLayout = await page.evaluate(`(() => {
+          const card = document.getElementById("homeDisplayCard").getBoundingClientRect();
+          const autoCard = document.getElementById("autoLightingCard").getBoundingClientRect();
+          const head = document.querySelector("#homeDisplayCard .sub-card-head").getBoundingClientRect();
+          const slider = document.querySelector("#homeDisplayCard .compact-slider").getBoundingClientRect();
+          const autoRow = document.querySelector("#homeDisplayCard .display-auto-row").getBoundingClientRect();
+          return {
+            cardHeight: card.height,
+            autoCardHeight: autoCard.height,
+            gapHeadToSlider: slider.top - head.bottom,
+            gapSliderToAuto: autoRow.top - slider.bottom,
+          };
+        })()`);
+        assert.ok(dispLayout.cardHeight < dispLayout.autoCardHeight - 20, `Expected compact #homeDisplayCard (< autoLightingCard), got ${JSON.stringify(dispLayout)}`);
+        assert.ok(dispLayout.gapHeadToSlider <= 22 && dispLayout.gapSliderToAuto <= 22, `Unexpected vertical void in #homeDisplayCard: ${JSON.stringify(dispLayout)}`);
+
+        await page.click("#homeDisplayAutoSwitch");
+        await page.waitFor('!window.LumiClient.isBusy()');
+        assert.equal(
+          await page.evaluate(`document.getElementById("homeDisplayModeNote").textContent.trim()`),
+          "手动控制",
+        );
+        const stOff = await server.apiGet("/api/state");
+        assert.equal(stOff.data.display_auto_brightness_enabled, false);
+
+        await page.click("#homeDisplayAutoSwitch");
+        await page.waitFor('!window.LumiClient.isBusy()');
+        const stOn = await server.apiGet("/api/state");
+        assert.equal(stOn.data.display_auto_brightness_enabled, true);
         page.assertZeroErrors("T1-13");
       } finally {
         await page.close();
       }
     });
 
-    it("T1-14: #homeDisplayRestoreBtn and #displayRestoreBtn appear on manual override and restore auto dimming", async () => {
+    it("T1-14: #homeDisplayRestoreBtn appears on manual override and restores auto dimming (duplicate #displayRestoreBtn pruned)", async () => {
       await server.testSetState({ manual_display_brightness_override: true, last_display_brightness: 85 });
       const page = await openDashboard(browser, server);
       try {
+        assert.equal(await page.evaluate(`document.getElementById("displayRestoreBtn")`), null);
         await page.waitFor('!document.getElementById("homeDisplayRestoreBtn").hidden');
         await page.click("#homeDisplayRestoreBtn");
         await page.waitFor('document.getElementById("homeDisplayRestoreBtn").hidden');
         const st = await server.apiGet("/api/state");
         assert.equal(st.data.manual_display_brightness_override, false);
+        assert.equal(st.data.display_gamma_fallback, true);
         page.assertZeroErrors("T1-14");
       } finally {
         await page.close();
@@ -516,6 +592,7 @@ describe(
         assert.equal(st.data.als_gate_lux, 65);
         assert.equal(st.data.bright_lux_threshold, 100);
 
+        await ensureDetailsOpenFor(page, "#brightThresholdRange");
         await page.setRangeValue("#brightThresholdRange", 220, { commit: true });
         await sleep(320);
         await page.waitFor('!window.LumiClient.isBusy()');
@@ -535,15 +612,16 @@ describe(
       }
     });
 
-    it("T1-16: #lampMinRange and #lampMaxRange in #curveSection update #lampCurveSvg and persist min/max brightness", async () => {
+    it("T1-16: #lampMinRange and #lampMaxRange inside collapsed #curveSection update #lampCurveSvg and persist min/max brightness", async () => {
       const page = await openDashboard(browser, server);
       try {
         await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
         assert.equal(
-          await page.evaluate(`document.querySelector("#lampMinRange").closest("details")`),
-          null,
+          await page.evaluate(`document.getElementById("curveSection").open`),
+          false,
         );
+        await ensureDetailsOpenFor(page, "#lampMinRange");
 
         const svgBefore = await page.evaluate(`document.getElementById("lampCurveSvg").innerHTML`);
         await page.setRangeValue("#lampMinRange", 35, { commit: true });
@@ -564,15 +642,16 @@ describe(
       }
     });
 
-    it("T1-17: Display curve sliders (#dispMinRange/#dispMaxRange/#dispMaxLuxRange) in #curveSection update #displayCurveSvg", async () => {
+    it("T1-17: Display curve sliders (#dispMinRange/#dispMaxRange/#dispMaxLuxRange) inside collapsed #curveSection update #displayCurveSvg", async () => {
       const page = await openDashboard(browser, server);
       try {
         await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
         assert.equal(
-          await page.evaluate(`document.querySelector("#dispMinRange").closest("details")`),
-          null,
+          await page.evaluate(`document.getElementById("curveSection").open`),
+          false,
         );
+        await ensureDetailsOpenFor(page, "#dispMinRange");
 
         const svgBefore = await page.evaluate(`document.getElementById("displayCurveSvg").innerHTML`);
         await page.setRangeValue("#dispMinRange", 30, { commit: true });
@@ -667,11 +746,17 @@ describe(
       }
     });
 
-    it("T1-20: Break enable, interval/duration/reset chips & #breakResetBtn reset break meter", async () => {
+    it("T1-20: Break enable, interval/duration chips, #breakDaytimeGlowSwitch in #breakSecMenu & #breakResetBtn reset break meter", async () => {
       const page = await openDashboard(browser, server);
       try {
         await gotoTab(page, "rhythm");
         await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
+        assert.equal(
+          await page.evaluate(
+            `document.getElementById("breakSecMenu").open === false && document.getElementById("breakNaturalResetChips") === null && document.getElementById("cueGlowCard") === null`,
+          ),
+          true,
+        );
 
         await page.click("#breakEnabledSwitch");
         await page.waitFor('!window.LumiClient.isBusy()');
@@ -679,9 +764,6 @@ describe(
         await page.waitFor('!window.LumiClient.isBusy()');
         await ensureDetailsOpenFor(page, "#breakDurationChips");
         await page.click('#breakDurationChips [data-break-dur="30"]');
-        await page.waitFor('!window.LumiClient.isBusy()');
-        await ensureDetailsOpenFor(page, "#breakNaturalResetChips");
-        await page.click('#breakNaturalResetChips [data-break-rst="5"]');
         await page.waitFor('!window.LumiClient.isBusy()');
         await ensureDetailsOpenFor(page, "#breakDaytimeGlowSwitch");
         await page.click("#breakDaytimeGlowSwitch");
@@ -695,7 +777,7 @@ describe(
         assert.equal(st.data.break_enabled, true);
         assert.equal(st.data.break_interval_minutes, 30);
         assert.equal(st.data.break_duration_seconds, 30);
-        assert.equal(st.data.break_natural_reset_minutes, 5);
+        assert.equal(st.data.break_natural_reset_minutes, 3);
         assert.equal(st.data.cue_daytime_glow_enabled, false);
         assert.equal(st.data.break_reminder.accumulated_seconds, 0);
         page.assertZeroErrors("T1-20");
@@ -813,11 +895,20 @@ describe(
       }
     });
 
-    it("T1-25: Proximity #bleStateSeg, #bleUnlockModeSeg, #bleLockMethodSeg, #bleScanMinChips, and approach/leave/light switches persist", async () => {
+    it("T1-25: Proximity #bleStateSeg, 4 core switches, #bleMoreActionsMenu switches, and automatic backend defaults persist", async () => {
       const page = await openDashboard(browser, server);
       try {
         await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+        assert.equal(
+          await page.evaluate(`
+            document.getElementById("bleMoreActionsMenu").open === false &&
+            document.getElementById("bleBackupMenu").open === false &&
+            document.getElementById("bleAuthCard").open === false &&
+            document.getElementById("bleDiagDetails").open === false
+          `),
+          true,
+        );
 
         // 3-state segmented control: on -> paused -> off -> on
         await page.click('#bleStateSeg [data-ble-state="paused"]');
@@ -836,49 +927,38 @@ describe(
         await page.click('#bleStateSeg [data-ble-state="on"]');
         await page.waitFor('!window.LumiClient.isBusy()');
 
-        // Segmented modes & scan filter chips on #tab-proximity
-        await page.click('#bleUnlockModeSeg [data-unlock-mode="wake"]');
-        await page.waitFor('!window.LumiClient.isBusy()');
-        await page.click('#bleLockMethodSeg [data-lock-method="screensaver"]');
-        await page.waitFor('!window.LumiClient.isBusy()');
-        await page.click('#bleScanMinChips [data-val="-80"]');
-        await page.waitFor('!window.LumiClient.isBusy()');
-
-        // Approach, leave, and light switches on #tab-proximity
+        // 4 primary core switches on single-column #bleActionRows
         for (const id of [
           "#bleWakeSwitch",
           "#bleAutoUnlockSwitch",
           "#bleAutoLockSwitch",
-          "#bleSleepDispSwitch",
-          "#blePauseMediaSwitch",
-          "#bleNotifyLockSwitch",
-          "#bleAwayLockGuardSwitch",
           "#bleLightSyncSwitch",
         ]) {
           await page.click(id);
           await page.waitFor('!window.LumiClient.isBusy()');
         }
-        assert.equal(
-          await page.evaluate(`!document.getElementById("bleAwayLockGuardIntervalRow").hidden`),
-          true,
-        );
-        await page.click('#bleAwayLockGuardIntervalChips [data-val="10"]');
-        await page.waitFor('!window.LumiClient.isBusy()');
+
+        // Secondary switches inside collapsed #bleMoreActionsMenu
+        await ensureDetailsOpenFor(page, "#bleSleepDispSwitch");
+        for (const id of ["#bleSleepDispSwitch", "#blePauseMediaSwitch"]) {
+          await page.click(id);
+          await page.waitFor('!window.LumiClient.isBusy()');
+        }
 
         st = await server.apiGet("/api/state");
         assert.equal(st.data.ble.enabled, true);
         assert.equal(st.data.ble.paused, false);
-        assert.equal(st.data.ble.wake_without_unlocking, true);
-        assert.equal(st.data.ble.use_screensaver, true);
-        assert.equal(st.data.ble.scan_min_rssi, -80);
+        assert.equal(st.data.ble.wake_without_unlocking, false);
+        assert.equal(st.data.ble.use_screensaver, false);
+        assert.equal(st.data.ble.scan_min_rssi, -85);
+        assert.equal(st.data.ble.notify_on_lock, false);
+        assert.equal(st.data.ble.away_lock_guard_enabled, true);
+        assert.equal(st.data.ble.away_lock_guard_interval_minutes, 5);
         assert.equal(st.data.ble.wake_on_proximity, false);
         assert.equal(st.data.ble.auto_unlock_enabled, false);
         assert.equal(st.data.ble.auto_lock_enabled, false);
         assert.equal(st.data.ble.sleep_display_on_lock, true);
         assert.equal(st.data.ble.pause_now_playing, true);
-        assert.equal(st.data.ble.notify_on_lock, false);
-        assert.equal(st.data.ble.away_lock_guard_enabled, true);
-        assert.equal(st.data.ble.away_lock_guard_interval_minutes, 10);
         assert.equal(st.data.ble.light_sync_enabled, false);
         page.assertZeroErrors("T1-25");
       } finally {
@@ -886,12 +966,19 @@ describe(
       }
     });
 
-    it("T1-26: Proximity lock/password/accessibility/privacy buttons invoke expected actions", async () => {
+    it("T1-26: Proximity #bleAuthCard auto-opens when permissions incomplete, auto-collapses when ready, and invokes auth actions", async () => {
       await server.testSetState({ ble: { accessibility_trusted: false } });
       const page = await openDashboard(browser, server);
       try {
         await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+        assert.equal(
+          await page.evaluate(
+            `document.getElementById("bleAuthCard").open === true && document.getElementById("bleAuthReadyBadge").classList.contains("warn")`,
+          ),
+          true,
+          "Expected #bleAuthCard to auto-open with .warn badge when Accessibility is missing",
+        );
         await server.testClearLog();
 
         for (const sel of [
@@ -899,9 +986,21 @@ describe(
           "#bleClearPwBtn",
           "#bleSetPwBtn",
           "#bleReqAxBtn",
-          "#bleOpenAxBtn",
-          "#bleOpenBtBtn",
         ]) {
+          await page.click(sel);
+          await page.waitFor('!window.LumiClient.isBusy()');
+        }
+        // Once #bleReqAxBtn satisfies the final prerequisite, #bleAuthCard auto-collapses with .ok badge!
+        assert.equal(
+          await page.evaluate(
+            `document.getElementById("bleAuthCard").open === false && document.getElementById("bleAuthReadyBadge").classList.contains("ok")`,
+          ),
+          true,
+          "Expected #bleAuthCard to auto-collapse with .ok badge once all prerequisites are ready",
+        );
+
+        await ensureDetailsOpenFor(page, "#bleOpenAxBtn");
+        for (const sel of ["#bleOpenAxBtn", "#bleOpenBtBtn"]) {
           await page.click(sel);
           await page.waitFor('!window.LumiClient.isBusy()');
         }
@@ -928,11 +1027,24 @@ describe(
       }
     });
 
-    it("T1-27: #tab-proximityAdv (#bleAdvancedDetails div) renders 4-stage diagnostics, RSSI sliders, localized duration chips, passive & script switches", async () => {
+    it("T1-27: Single-page #tab-proximity #bleDiagDetails & nested #bleAdvTimingMenu render 4-stage diagnostics, RSSI sliders, localized duration chips, and passive switch", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await gotoTab(page, "proximityAdv");
-        await page.waitFor('document.getElementById("tab-proximityAdv").classList.contains("active")');
+        await gotoTab(page, "proximity");
+        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+        assert.equal(
+          await page.evaluate(
+            `document.getElementById("bleDiagDetails").open === false && document.getElementById("bleAdvTimingMenu").open === false && document.getElementById("bleEventScriptSwitch") === null`,
+          ),
+          true,
+        );
+
+        await ensureDetailsOpenFor(page, "#bleUnlockRssiRange");
+        assert.equal(
+          await page.evaluate(`document.getElementById("bleAdvTimingMenu").open`),
+          false,
+          "Expected nested #bleAdvTimingMenu to remain collapsed when opening #bleDiagDetails",
+        );
 
         const advSnap = await page.evaluate(`({
           tagName: document.getElementById("bleAdvancedDetails")?.tagName,
@@ -949,16 +1061,15 @@ describe(
         await page.setRangeValue("#bleUnlockRssiRange", -58, { commit: true });
         await sleep(340);
         await page.waitFor('!window.LumiClient.isBusy()');
-        await page.click('#bleApproachDelayChips [data-val="2"]');
-        await page.waitFor('!window.LumiClient.isBusy()');
         await page.click('#bleLockDelayChips [data-val="15"]');
+        await page.waitFor('!window.LumiClient.isBusy()');
+
+        await ensureDetailsOpenFor(page, "#bleApproachDelayChips");
+        await page.click('#bleApproachDelayChips [data-val="2"]');
         await page.waitFor('!window.LumiClient.isBusy()');
         await page.click('#bleTimeoutChips [data-val="120"]');
         await page.waitFor('!window.LumiClient.isBusy()');
         await page.click("#blePassiveSwitch");
-        await page.waitFor('!window.LumiClient.isBusy()');
-        await page.click("#bleEventScriptSwitch");
-        await page.waitFor('!document.getElementById("bleScriptRow").hidden');
         await page.waitFor('!window.LumiClient.isBusy()');
 
         const st = await server.apiGet("/api/state");
@@ -967,7 +1078,7 @@ describe(
         assert.equal(st.data.ble.lock_delay, 15);
         assert.equal(st.data.ble.signal_timeout, 120);
         assert.equal(st.data.ble.passive_mode, true);
-        assert.equal(st.data.ble.run_event_script, true);
+        assert.equal(st.data.ble.run_event_script, false);
         page.assertZeroErrors("T1-27");
       } finally {
         await page.close();
@@ -1172,7 +1283,7 @@ describe(
     it("T1-33: In-app Auto-Update flow (#aboutCard check -> available/ready + release notes -> #footUpdateBadge & #popUpdateBar -> update_install)", async () => {
       await server.testSetState({
         mock_latest_release: {
-          version: "2.1.0",
+          version: "2.2.0",
           release_notes: "- 光感 / 随身双板块分屏\n- 内置签名校验自动更新",
           can_install: true,
         },
@@ -1183,7 +1294,7 @@ describe(
         await dash.waitFor('document.getElementById("tab-settings").classList.contains("active")');
         assert.equal(
           await dash.evaluate(`document.getElementById("aboutVersionTag").textContent.trim()`),
-          "v2.0.0",
+          "v2.1.0",
         );
 
         // Toggle #autoUpdateSwitch off so manual check stops at 'available' first
@@ -1226,7 +1337,7 @@ describe(
         await server.testClearLog();
         await pop.waitFor('!document.getElementById("popUpdateBar").hidden');
         const barText = await pop.evaluate(`document.getElementById("popUpdateText").textContent.trim()`);
-        assert.ok(barText.includes("2.1.0"), `Expected #popUpdateText to mention 2.1.0, got: ${barText}`);
+        assert.ok(barText.includes("2.2.0"), `Expected #popUpdateText to mention 2.2.0, got: ${barText}`);
 
         await pop.click("#popUpdateBtn");
         await pop.waitFor('!window.LumiClient.isBusy()');
@@ -1308,16 +1419,23 @@ describe(
       }
     });
 
-    it("T1-36: Settings toggles #settingsFocusMenubarSwitch, #autoUpdateSwitch, and renders 4 #systemStatusPills", async () => {
+    it("T1-36: Settings renders 2 clean cards (no #systemStatusPills) and toggles #settingsFocusMenubarSwitch & #autoUpdateSwitch", async () => {
       const page = await openDashboard(browser, server);
       try {
         await gotoTab(page, "settings");
         await page.waitFor('document.getElementById("tab-settings").classList.contains("active")');
 
-        assert.equal(
-          await page.evaluate(`document.querySelectorAll("#systemStatusPills .meta-tag").length`),
-          4,
-        );
+        const layoutSnap = await page.evaluate(`({
+          noPills: document.getElementById("systemStatusPills") === null,
+          cardCount: document.querySelectorAll("#tab-settings .card").length,
+          aboutHasActions: Boolean(
+            document.querySelector("#aboutCard #openLogBtn") &&
+            document.querySelector("#aboutCard #quitAppBtn")
+          ),
+        })`);
+        assert.equal(layoutSnap.noPills, true);
+        assert.equal(layoutSnap.cardCount, 2);
+        assert.equal(layoutSnap.aboutHasActions, true);
 
         await page.click("#settingsFocusMenubarSwitch");
         await page.waitFor('!window.LumiClient.isBusy()');
@@ -1358,11 +1476,13 @@ describe(
       },
     );
 
-    it("T1-38: Diagnostics buttons (#probeLanBtn & #syncActionBtn on #tab-devices; #openLogBtn & #quitAppBtn on #tab-settings) invoke expected actions", async () => {
+    it("T1-38: Diagnostics buttons (#probeLanBtn & #syncActionBtn inside #mijiaDiagMenu; #openLogBtn & #quitAppBtn in #aboutCard) invoke expected actions", async () => {
       const page = await openDashboard(browser, server);
       try {
         await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+        assert.equal(await page.evaluate(`document.getElementById("mijiaDiagMenu").open`), false);
+        await ensureDetailsOpenFor(page, "#probeLanBtn");
         await server.testClearLog();
 
         await page.click("#probeLanBtn");

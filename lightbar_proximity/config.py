@@ -229,7 +229,7 @@ class AppConfig:
     ble_light_sync_enabled: bool = True
     ble_auto_unlock_enabled: bool = False
     ble_auto_lock_enabled: bool = False
-    ble_away_lock_guard_enabled: bool = False
+    ble_away_lock_guard_enabled: bool = True
     ble_away_lock_guard_interval_minutes: int = 5
     ble_wake_on_proximity: bool = True
     ble_wake_without_unlocking: bool = False
@@ -242,8 +242,8 @@ class AppConfig:
     ble_approach_delay: int = 1
     ble_lock_delay: int = 5
     ble_signal_timeout: int = 60
-    ble_scan_min_rssi: int = -70
-    ble_notify_on_lock: bool = True
+    ble_scan_min_rssi: int = -85
+    ble_notify_on_lock: bool = False
     ble_run_event_script: bool = False
     ble_migrated_from_bleunlock: bool = False
     # 真实在座判定与轻柔灯效公共参数
@@ -520,6 +520,24 @@ def validate_config_values(values: dict, lang: Optional[str] = None) -> dict:
     return values
 
 
+_PRUNED_CONFIG_AUTOMATIC_DEFAULTS: dict[str, object] = {
+    "ble_wake_without_unlocking": False,
+    "ble_use_screensaver": False,
+    "ble_scan_min_rssi": -85,
+    "ble_notify_on_lock": False,
+    "ble_away_lock_guard_enabled": True,
+    "ble_away_lock_guard_interval_minutes": 5,
+    "ble_run_event_script": False,
+    "display_gamma_fallback": True,
+    "break_natural_reset_minutes": 3,
+}
+
+
+def _normalize_pruned_config_fields(filtered: dict[str, object]) -> None:
+    """将已从界面移除的冗余或底层自动选项归一化为安全默认值，防止旧配置残留隐藏状态。"""
+    filtered.update(_PRUNED_CONFIG_AUTOMATIC_DEFAULTS)
+
+
 def _migrate_legacy_config_if_needed(target_path: Path) -> None:
     """首次升级到 Lumi 时，非破坏性迁移旧配置目录到 ~/.config/lumi。"""
     if target_path.resolve() != CONFIG_PATH.resolve():
@@ -535,6 +553,7 @@ def _migrate_legacy_config_if_needed(target_path: Path) -> None:
 
     valid_names = {f.name for f in fields(AppConfig)}
     filtered = {k: v for k, v in raw.items() if k in valid_names}
+    _normalize_pruned_config_fields(filtered)
     try:
         cfg = AppConfig(**filtered)
         save_config(cfg, path=target_path)
@@ -600,6 +619,7 @@ def load_config(path: Path = CONFIG_PATH) -> AppConfig:
         "cloud",
     }:
         filtered["lan_protocol"] = "auto"
+    _normalize_pruned_config_fields(filtered)
     try:
         return AppConfig(**filtered)
     except TypeError:

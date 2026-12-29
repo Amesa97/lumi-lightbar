@@ -437,7 +437,7 @@ class BLEProximityManager:
                 self._reset_away_guard_locked()
             elif not c.ble_auto_unlock_enabled:
                 self._cancel_unlock_timers_locked()
-            if not c.ble_away_lock_guard_enabled:
+            if not c.ble_auto_lock_enabled or not c.ble_away_lock_guard_enabled:
                 self._reset_away_guard_locked()
             if not c.ble_wake_on_proximity:
                 self._cancel_wake_retry_locked()
@@ -908,6 +908,7 @@ class BLEProximityManager:
             or not c.ble_enabled
             or c.ble_paused
             or not c.has_ble_device()
+            or not c.ble_auto_lock_enabled
             or not c.ble_away_lock_guard_enabled
         ):
             with self._lock:
@@ -973,6 +974,7 @@ class BLEProximityManager:
             or not c2.ble_enabled
             or c2.ble_paused
             or not c2.has_ble_device()
+            or not c2.ble_auto_lock_enabled
             or not c2.ble_away_lock_guard_enabled
             or not bt_ok2
             or bool(snap2.get("signal_detected") and snap2.get("presence"))

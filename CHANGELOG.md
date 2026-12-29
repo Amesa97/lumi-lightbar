@@ -1,3 +1,15 @@
+## [2.1.0] - 2026-12-29
+
+- **单页化 `随身 (Presence)` 整合与智能折叠（Single-Page Presence Consolidation & Smart Collapse）**：
+  - 将原 `随身` 板块下的「设备与动作」与「信号与高级」两页合并为单页 **随身锁屏**（`#tab-proximity`，旧深链参数平滑映射至同一单页），主视图聚焦主设备选择、三态总控分段与 4 项核心开关（靠近时唤醒屏幕、靠近时自动解锁、离开时自动锁屏、靠近开灯/离开关灯），将锁屏后关闭显示器与离开暂停媒体收拢至「更多锁屏动作」（`#bleMoreActionsMenu`）。
+  - 「解锁密码与系统权限」（`#bleAuthCard`）在钥匙串密码、辅助功能与蓝牙权限全部就绪时自动折叠并展示 `✓ 已就绪` 摘要，缺权限时自动展开引导；备用设备（`#bleBackupMenu`，未绑定时默认折叠）、更多联动动作（`#bleMoreActionsMenu`）、四阶段实时信号诊断（`#bleDiagDetails`）与距离阈值及防抖（`#bleAdvTimingMenu`）按层级收拢。
+- **全站 11 处默认折叠二级菜单与单行实时摘要（11 Collapsed-by-Default Secondary Menus）**：
+  - 统一在 `专注与节律`、`灯具与屏幕` 与 `随身锁屏` 建立 11 处默认折叠二级菜单（`.sec-menu` / `.sec-card`）：专注「灯光与休息」、护眼「提醒时长与微光」、昼夜节律「四个时段细调」、米家账号「连接状态与局域网检测」、「进阶开关灯规则」、「环境光亮度曲线」，以及随身页 5 处二级分组；未展开时在右侧实时呈现当前配置单行摘要，保持主界面清爽一屏可达。
+- **精简 10 项冗余/底层配置并自动自愈默认值（Pruned Redundant UI Controls & Automatic Backend Healing）**：
+  - 移除界面中重叠或易引发误配的 10 项控件（解锁方式二次分段、屏保锁屏方式分段、蓝牙扫描信号过滤芯片、锁屏系统通知开关、离席定时复查开关与间隔芯片、外部事件脚本开关、主灯原生硬件模式展开区、外接屏软件调光兜底开关及「灯具与屏幕」重复屏幕滑条、护眼离开重置时长芯片与独立日间微光卡片），在 `config.py` 加载与迁移时自动归一化（`_normalize_pruned_config_fields`）：离席 5 分钟定时补锁直接跟随 `ble_auto_lock_enabled` 自动生效、蓝牙设备列表默认 `-85 dBm` 宽阈值扫描、统一原生直接锁屏、外接显示器 DDC 不可用时自动无缝启用 Gamma 软件调光兜底。
+- **菜单栏小面板与桌面细节打磨（Popover Footer Entry, Compact Display Card & Focus Presets）**：
+  - 菜单栏小面板底部恢复全宽直达按钮 `打开完整面板 →`（`#footDashBtn`）；`桌面` 页外接显示器副卡（`#homeDisplayCard`）精简为单滑条 + 直接内嵌「跟随环境光调节亮度」开关（`#homeDisplayAutoSwitch`）与手动覆盖时的一键「恢复自动」，高度与右侧「自动照明」卡对齐；修复 `专注计时` 时长预设胶囊组（`#focusPresetRow`）居中排布与多语言零溢出。
+
 ## [2.0.0] - 2026-12-28
 
 - **`光感 (Light)` / `随身 (Presence)` 双板块界面架构与动态过渡（Dual-Module UI & Split Home Screen）**：

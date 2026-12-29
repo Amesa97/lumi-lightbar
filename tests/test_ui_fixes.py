@@ -467,7 +467,7 @@ class AutoUpdateDaemonApiTests(_DaemonHarnessMixin, unittest.TestCase):
         upd = MagicMock()
         base_status = {
             "state": "idle",
-            "current_version": "2.0.0",
+            "current_version": "2.1.0",
             "latest_version": None,
             "release_notes": "",
             "release_url": None,
@@ -486,7 +486,7 @@ class AutoUpdateDaemonApiTests(_DaemonHarnessMixin, unittest.TestCase):
 
         def fake_check(force=False):
             self.assertTrue(force)
-            cur_status.update(state="available", latest_version="2.1.0", release_notes="v2.1 notes")
+            cur_status.update(state="available", latest_version="2.2.0", release_notes="v2.2 notes")
             return dict(cur_status)
 
         def fake_download_async():

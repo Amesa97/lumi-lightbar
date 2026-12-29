@@ -36,6 +36,9 @@
   };
   var bleMenuOpenState = { primary: false, backup: false };
   var lastBleMenuSigMap = { primary: "", backup: "" };
+  var didInitBleBackupOpen = false;
+  var didInitBleAuthOpen = false;
+  var lastBleAuthReady = null;
   var retryingLamp = false;
   var selectedFocusMin = 25;
   var userPickedFocusMin = false;
@@ -296,6 +299,9 @@
   function scrollToSection(sectionId) {
     var target = $(sectionId);
     if (!target) return;
+    if (target.tagName === "DETAILS") {
+      target.open = true;
+    }
     setTimeout(function () {
       target.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 40);
@@ -313,8 +319,10 @@
       nextTab = "rhythm";
     } else if (nextTab === "sensing") {
       nextTab = "proximity";
-    } else if (nextTab === "proximity_adv" || nextTab === "ble_advanced") {
-      nextTab = "proximityAdv";
+    } else if (nextTab === "proximityAdv" || nextTab === "proximity_adv" || nextTab === "ble_advanced") {
+      nextTab = "proximity";
+      if ($("bleDiagDetails")) $("bleDiagDetails").open = true;
+      scrollId = "bleDiagDetails";
     } else if (nextTab === "guard" || nextTab === "auto_rules") {
       nextTab = "devices";
       scrollId = "autoRulesSection";
@@ -327,7 +335,7 @@
       scrollId = "displaySection";
     }
 
-    var validTabs = ["lighting", "rhythm", "proximity", "proximityAdv", "devices", "settings"];
+    var validTabs = ["lighting", "rhythm", "proximity", "devices", "settings"];
     if (validTabs.indexOf(nextTab) < 0) nextTab = "lighting";
     activeTab = nextTab;
     applyModuleForTab(nextTab);
@@ -368,7 +376,6 @@
     rhythm: "glow",
     devices: "glow",
     proximity: "guard",
-    proximityAdv: "guard",
     settings: "settings",
   };
   var lastModuleTab = { glow: "lighting", guard: "proximity" };
@@ -1304,6 +1311,11 @@
         bTitle.textContent = t("ax_unlock_notice");
         bBtn.textContent = t("go_settings");
         bBtn.onclick = function () { activateTab("proximity", { scrollId: "bleAuthCard" }); };
+      } else if (ble.enabled && ble.auto_unlock_enabled && ble.has_password && ble.password_readable === false) {
+        banner.hidden = false;
+        bTitle.textContent = t("keychain_resave_notice");
+        bBtn.textContent = t("go_settings");
+        bBtn.onclick = function () { activateTab("proximity", { scrollId: "bleAuthCard" }); };
       } else {
         banner.hidden = true;
       }
@@ -1411,41 +1423,6 @@
       btn.disabled = !canTuneLamp;
       btn.classList.toggle("active", activeScene === sc);
     });
-
-    /* Optional Hardware Modes */
-    var hwDetails = $("lampModeDetails");
-    var hwGrid = $("lampModeGrid");
-    var hwBadge = $("lampModeCurrentBadge");
-    if (hwGrid) {
-      var modes = Array.isArray(s.supported_modes) ? s.supported_modes : [];
-      var hasModes = !!(s.supports_mode && modes.length > 0);
-      if (hwDetails) hwDetails.hidden = !hasModes;
-      hwGrid.hidden = !hasModes;
-      if (hasModes) {
-        hwGrid.innerHTML = "";
-        var activeModeLabel = "";
-        modes.forEach(function (m) {
-          var isCur = !!(canTuneLamp && !activeScene && s.last_known_mode === m.value);
-          var label = I18n.modeLabel(lang, m.value, m.description || m.desc);
-          if (isCur) activeModeLabel = label;
-          var mb = document.createElement("button");
-          mb.type = "button";
-          mb.className = "chip-btn" + (isCur ? " active" : "");
-          mb.disabled = !canTuneLamp;
-          mb.textContent = label;
-          mb.addEventListener("click", function () {
-            if (!canTuneLamp) return;
-            Client.post("/api/mode", { mode: m.value }).then(function (r) {
-              if (r && r.state) { state = r.state; render(state); } else { fetchState(); }
-            }).catch(function () {});
-          });
-          hwGrid.appendChild(mb);
-        });
-        if (hwBadge) hwBadge.textContent = activeModeLabel;
-      } else if (hwBadge) {
-        hwBadge.textContent = "";
-      }
-    }
 
     /* Lamp Status Note & Independent Lamp Auto Recovery / Sync */
     var noteEl = $("lampModeNote");
@@ -1585,10 +1562,14 @@
 
     /* 4. Conditional External Display Quick Card */
     var extConn = !!s.external_display_connected;
+    var dispAutoOn = !!s.display_auto_brightness_enabled;
     var dispCard = $("homeDisplayCard");
     var deskGrid = $("deskSecondaryGrid");
     dispCard.hidden = !extConn;
     deskGrid.classList.toggle("has-display", extConn);
+    if ($("homeDisplayAutoSwitch")) {
+      $("homeDisplayAutoSwitch").checked = dispAutoOn;
+    }
 
     if (extConn) {
       var displays = Array.isArray(s.external_displays) ? s.external_displays : [];
@@ -1608,7 +1589,6 @@
         }
       }
 
-      var dispAutoOn = !!s.display_auto_brightness_enabled;
       var dispManual = !!s.manual_display_brightness_override;
       if (!dispAutoOn) {
         $("homeDisplayModeNote").textContent = t("display_auto_disabled");
@@ -1626,6 +1606,16 @@
     $("autoEnabledSwitch").checked = !!s.auto_enabled;
     $("autoDimSwitch").checked = !!s.auto_brightness_enabled;
     $("homeRhythmSwitch").checked = !!rhythm.enabled;
+  }
+
+  function updateCurveMenuSummary() {
+    var el = $("curveMenuSummary");
+    if (!el) return;
+    var lmin = $("lampMinRange") ? Math.round(Number($("lampMinRange").value || 25)) : 25;
+    var lmax = $("lampMaxRange") ? Math.round(Number($("lampMaxRange").value || 85)) : 85;
+    var dmin = $("dispMinRange") ? Math.round(Number($("dispMinRange").value || 20)) : 20;
+    var dmax = $("dispMaxRange") ? Math.round(Number($("dispMaxRange").value || 90)) : 90;
+    el.textContent = t("curve_menu_summary", { lmin: lmin, lmax: lmax, dmin: dmin, dmax: dmax });
   }
 
   function renderAutoDrawer(s) {
@@ -1646,6 +1636,14 @@
     $("alsGateSwitch").checked = !!s.als_gate_enabled;
     $("lanOnlySwitch").checked = !!s.auto_lan_only;
     $("remoteGuardSwitch").checked = !!s.block_remote_unlock;
+
+    var advSumEl = $("advRulesSummary");
+    if (advSumEl) {
+      var advParts = [s.clamshell_mode_enabled ? t("adv_rule_clamshell_on") : t("adv_rule_clamshell_off")];
+      if (s.auto_lan_only) advParts.push(t("adv_rule_lan_on"));
+      if (s.block_remote_unlock) advParts.push(t("adv_rule_remote_on"));
+      advSumEl.textContent = advParts.join(" · ");
+    }
 
     var th = Math.round(Number(s.bright_lux_threshold || 100));
     var gateLux = Math.round(Number(s.als_gate_lux != null ? s.als_gate_lux : th));
@@ -1685,6 +1683,7 @@
     $("lampRecBadge").textContent = s.recommended_brightness != null
       ? t("recommended_now", { val: Math.round(Number(s.recommended_brightness)) })
       : "—";
+    updateCurveMenuSummary();
 
     if (activeTab === "devices") renderLampCurve(s);
   }
@@ -1795,7 +1794,7 @@
     if (focDetSum) {
       focDetSum.textContent = [
         focusLightOn ? (fCt + "K") : t("state_off"),
-        focusRestOn ? (fRest + "m") : t("state_off"),
+        focusRestOn ? t("focus_rest_short", { min: fRest }) : t("state_off"),
         focusCycleOn ? t("focus_cycle_short_on") : t("focus_cycle_short_off"),
       ].join(" · ");
     }
@@ -1841,12 +1840,12 @@
     document.querySelectorAll("#breakDurationChips [data-break-dur]").forEach(function (b) {
       b.classList.toggle("active", Number(b.getAttribute("data-break-dur")) === bDur);
     });
-    document.querySelectorAll("#breakNaturalResetChips [data-break-rst]").forEach(function (b) {
-      b.classList.toggle("active", Number(b.getAttribute("data-break-rst")) === bReset);
-    });
     var brkDetSum = $("breakDetailsSummary");
     if (brkDetSum) {
-      brkDetSum.textContent = formatDurationLabel(bReset * 60);
+      brkDetSum.textContent = t("break_sec_summary", {
+        dur: formatDurationLabel(bDur),
+        glow: s.cue_daytime_glow_enabled ? t("break_glow_short_on") : t("break_glow_short_off"),
+      });
     }
 
     /* Rhythm */
@@ -1907,6 +1906,21 @@
     updateRhythmStagesSummary();
 
     if (activeTab === "rhythm") renderRhythmCurve(s);
+  }
+
+  function updateBleDiagSummary(lockDelaySec) {
+    var diagSum = $("bleDiagSummary");
+    if (!diagSum) return;
+    var nearVal = $("bleUnlockRssiRange") ? Number($("bleUnlockRssiRange").value || -60) : -60;
+    var awayVal = $("bleLockRssiRange") ? Number($("bleLockRssiRange").value || -80) : -80;
+    var dSec = lockDelaySec != null
+      ? Number(lockDelaySec)
+      : Number((state && state.ble && state.ble.lock_delay) || 5);
+    diagSum.textContent = t("ble_diag_summary", {
+      near: nearVal,
+      away: awayVal,
+      delay: formatDurationLabel(dSec),
+    });
   }
 
   function renderProximityTab(s) {
@@ -1984,16 +1998,17 @@
     $("bleWakeSwitch").checked = !!ble.wake_on_proximity;
     $("bleAutoUnlockSwitch").checked = !!ble.auto_unlock_enabled;
     $("bleAutoLockSwitch").checked = !!ble.auto_lock_enabled;
-    var guardEnabled = !!ble.away_lock_guard_enabled;
-    $("bleAwayLockGuardSwitch").checked = guardEnabled;
-    $("bleAwayLockGuardIntervalRow").hidden = !guardEnabled;
-    document.querySelectorAll("#bleAwayLockGuardIntervalChips [data-val]").forEach(function (b) {
-      b.classList.toggle(
-        "active",
-        Number(b.getAttribute("data-val")) === Number(ble.away_lock_guard_interval_minutes || 5)
-      );
-    });
     $("bleLightSyncSwitch").checked = !!ble.light_sync_enabled;
+    $("bleSleepDispSwitch").checked = !!ble.sleep_display_on_lock;
+    $("blePauseMediaSwitch").checked = !!ble.pause_now_playing;
+
+    var moreActSum = $("bleMoreActionsSummary");
+    if (moreActSum) {
+      var moreActParts = [];
+      if (ble.sleep_display_on_lock) moreActParts.push(t("ble_more_sleep_short"));
+      if (ble.pause_now_playing) moreActParts.push(t("ble_more_media_short"));
+      moreActSum.textContent = moreActParts.length > 0 ? moreActParts.join(" · ") : t("state_off");
+    }
 
     var count = Array.isArray(ble.discovered_devices) ? ble.discovered_devices.length : 0;
     if (ble.scanning) {
@@ -2007,6 +2022,18 @@
     }
     renderBleSlotDropdown("primary", ble);
     renderBleSlotDropdown("backup", ble);
+
+    var backupMenu = $("bleBackupMenu");
+    if (backupMenu && !didInitBleBackupOpen) {
+      didInitBleBackupOpen = true;
+      backupMenu.open = !!backupUuid;
+    }
+    var backupSumEl = $("bleBackupSummary");
+    if (backupSumEl) {
+      backupSumEl.textContent = backupUuid
+        ? (ble.backup_device_name || t("ble_device_current_suffix"))
+        : t("ble_backup_unset_short");
+    }
 
     /* Keychain & Permissions */
     var pwSet = !!ble.has_password;
@@ -2032,6 +2059,26 @@
       : (btState === "unauthorized" ? "ble_bt_unauth" : "ble_bt_unknown"));
     $("bleBtBadge").textContent = t(btKey);
     $("bleBtBadge").className = "meta-tag ml-xs " + (btOk ? "ok" : "warn");
+
+    var pwReady = !!(pwSet && !pwUnreadable);
+    var axReady = !ble.auto_unlock_enabled || axOk;
+    var authReady = !!(pwReady && btOk && axReady);
+    var authBadge = $("bleAuthReadyBadge");
+    if (authBadge) {
+      authBadge.textContent = authReady ? t("ble_auth_ready_ok") : t("ble_auth_ready_warn");
+      authBadge.className = "meta-tag " + (authReady ? "ok" : "warn");
+    }
+    var authCard = $("bleAuthCard");
+    if (authCard) {
+      if (!didInitBleAuthOpen) {
+        didInitBleAuthOpen = true;
+        lastBleAuthReady = authReady;
+        authCard.open = !authReady;
+      } else if (authReady !== lastBleAuthReady) {
+        lastBleAuthReady = authReady;
+        authCard.open = !authReady;
+      }
+    }
 
     /* 4-Stage Diagnostics (inside collapsible details) */
     var sig = ble.stage_signal || {};
@@ -2098,36 +2145,34 @@
       $("bleLockRssiLabel").textContent = lr + " dBm";
     }
 
+    var appDelay = Number(ble.approach_delay != null ? ble.approach_delay : 1);
+    var lockDelay = Number(ble.lock_delay || 5);
+    var sigTimeout = Number(ble.signal_timeout || 60);
     document.querySelectorAll("#bleApproachDelayChips [data-val]").forEach(function (b) {
-      b.classList.toggle("active", Number(b.getAttribute("data-val")) === Number(ble.approach_delay != null ? ble.approach_delay : 1));
+      b.classList.toggle("active", Number(b.getAttribute("data-val")) === appDelay);
     });
     document.querySelectorAll("#bleLockDelayChips [data-val]").forEach(function (b) {
-      b.classList.toggle("active", Number(b.getAttribute("data-val")) === Number(ble.lock_delay || 5));
+      b.classList.toggle("active", Number(b.getAttribute("data-val")) === lockDelay);
     });
     document.querySelectorAll("#bleTimeoutChips [data-val]").forEach(function (b) {
-      b.classList.toggle("active", Number(b.getAttribute("data-val")) === Number(ble.signal_timeout || 60));
-    });
-    document.querySelectorAll("#bleScanMinChips [data-val]").forEach(function (b) {
-      b.classList.toggle("active", Number(b.getAttribute("data-val")) === Number(ble.scan_min_rssi || -70));
+      b.classList.toggle("active", Number(b.getAttribute("data-val")) === sigTimeout);
     });
 
-    var unlockMode = ble.wake_without_unlocking ? "wake" : "password";
-    document.querySelectorAll("#bleUnlockModeSeg [data-unlock-mode]").forEach(function (b) {
-      b.classList.toggle("active", b.getAttribute("data-unlock-mode") === unlockMode);
-    });
-    $("bleUnlockModeRow").classList.toggle("is-dim", !ble.auto_unlock_enabled);
-    $("bleSleepDispSwitch").checked = !!ble.sleep_display_on_lock;
-    var lockMethod = ble.use_screensaver ? "screensaver" : "lock";
-    document.querySelectorAll("#bleLockMethodSeg [data-lock-method]").forEach(function (b) {
-      b.classList.toggle("active", b.getAttribute("data-lock-method") === lockMethod);
-    });
     var liveTag = $("bleLiveRssiTag");
     if (liveTag) liveTag.textContent = t("ble_live_rssi", { rssi: ble.rssi != null ? ble.rssi : "—" });
-    $("blePauseMediaSwitch").checked = !!ble.pause_now_playing;
     $("blePassiveSwitch").checked = !!ble.passive_mode;
-    $("bleNotifyLockSwitch").checked = !!ble.notify_on_lock;
-    $("bleEventScriptSwitch").checked = !!ble.run_event_script;
-    $("bleScriptRow").hidden = !ble.run_event_script;
+    updateBleDiagSummary(lockDelay);
+
+    var advTimSum = $("bleAdvTimingSummary");
+    if (advTimSum) {
+      var timBase = t("ble_adv_timing_summary", {
+        app: formatDurationLabel(appDelay),
+        lost: formatDurationLabel(sigTimeout),
+      });
+      advTimSum.textContent = ble.passive_mode
+        ? (timBase + " · " + t("ble_passive_title"))
+        : timBase;
+    }
   }
 
   function getAllDeviceServices(s) {
@@ -2590,48 +2635,40 @@
     }
     renderLightGroupsList(s);
 
-    /* 2. External Display Section */
+    var mijiaDiagSum = $("mijiaDiagSummary");
+    if (mijiaDiagSum) {
+      if (!hasPrimaryDevice(s)) {
+        mijiaDiagSum.textContent = t("no_device");
+      } else {
+        var netParts = [s.lan_configured ? t("tag_lan") : t("tag_cloud")];
+        if (s.device_online === true) netParts.push(t("tag_online"));
+        else if (s.device_online === false) netParts.push(t("tag_offline"));
+        mijiaDiagSum.textContent = netParts.join(" · ");
+      }
+    }
+
+    /* 2. External Display Status Row & Curve */
     var extConn = !!s.external_display_connected;
     var displays = Array.isArray(s.external_displays) ? s.external_displays : [];
-    var dispAutoOn = !!s.display_auto_brightness_enabled;
-    $("displayEmptyHint").hidden = extConn;
-    $("displayControlsWrap").hidden = !extConn;
     $("displaySummarySub").textContent = !extConn
       ? t("ext_none")
       : (displays.length === 1
         ? t("ext_connected_one", { name: displays[0].name || t("ext_display") })
         : t("ext_connected_many", { n: displays.length }));
 
-    if (extConn) {
-      var dList = $("displayList");
+    var dList = $("displayList");
+    if (dList) {
+      dList.hidden = !extConn;
       dList.innerHTML = "";
-      displays.forEach(function (d) {
-        var sp = document.createElement("span");
-        sp.className = "meta-tag";
-        sp.textContent = (d.name || t("ext_display")) + " · " + (d.channel === "gamma" ? t("gamma_software") : t("ddc_hardware"));
-        dList.appendChild(sp);
-      });
-      var dVal = s.last_display_brightness;
-      if (!dragging.devDisp) {
-        if (dVal != null && Number.isFinite(Number(dVal))) {
-          $("displayBrightSlider").value = String(dVal);
-          $("displayBrightVal").textContent = Math.round(Number(dVal)) + "%";
-        } else {
-          $("displayBrightVal").textContent = "—";
-        }
+      if (extConn) {
+        displays.forEach(function (d) {
+          var sp = document.createElement("span");
+          sp.className = "meta-tag";
+          sp.textContent = (d.name || t("ext_display")) + " · " + (d.channel === "gamma" ? t("gamma_software") : t("ddc_hardware"));
+          dList.appendChild(sp);
+        });
       }
-      var dMan = !!(dispAutoOn && s.manual_display_brightness_override);
-      $("displayManualChip").hidden = !dMan;
-      $("displayRestoreBtn").hidden = !dMan;
-      $("displaySectionModeNote").textContent = !dispAutoOn
-        ? t("display_auto_disabled")
-        : (dMan ? t("display_manual_adjusting") : t("display_auto_following"));
-      /* 下方已有“跟随环境光”开关，这里只在手动覆盖时提示并提供“恢复自动”，避免同一句话出现两次 */
-      $("displaySectionModeFoot").hidden = !dMan;
     }
-
-    $("displayAutoSwitch").checked = dispAutoOn;
-    $("displayGammaSwitch").checked = !!s.display_gamma_fallback;
 
     var minD = Math.round(Number(s.display_min_brightness != null ? s.display_min_brightness : 20));
     var maxD = Math.round(Number(s.display_max_brightness != null ? s.display_max_brightness : 90));
@@ -2650,6 +2687,7 @@
     $("displayRecBadge").textContent = s.recommended_display_brightness != null
       ? t("recommended_now", { val: Math.round(Number(s.recommended_display_brightness)) })
       : "—";
+    updateCurveMenuSummary();
     if (activeTab === "devices") renderDisplayCurve(s);
   }
 
@@ -2728,7 +2766,7 @@
   function renderAboutUpdateCard(s) {
     var u = (s && s.update) || {};
     var uState = u.state || "idle";
-    var curVer = normalizeVerTag((s && s.version) || u.current_version) || "v2.0.0";
+    var curVer = normalizeVerTag((s && s.version) || u.current_version) || "v2.1.0";
     var latestVer = normalizeVerTag(u.latest_version) || curVer;
     var checkedText = formatCheckedTime(u.checked_at);
     var pct = calcUpdatePercent(u);
@@ -2860,23 +2898,6 @@
       } else {
         loginDesc.textContent = t("settings_login_item_desc");
       }
-    }
-
-    var pills = $("systemStatusPills");
-    if (pills) {
-      pills.innerHTML = "";
-      var items = [
-        [s.lan_configured ? t("status_lan_ready") : t("status_lan_pending"), !!s.lan_configured],
-        [s.has_credentials ? t("status_cloud_ready") : t("status_cloud_missing"), !!s.has_credentials],
-        [s.remote_active ? t("status_remote_active") : t("status_remote_idle"), !s.remote_active],
-        [s.screen_locked ? t("status_screen_locked") : t("status_screen_unlocked"), true],
-      ];
-      items.forEach(function (it) {
-        var sp = document.createElement("span");
-        sp.className = "meta-tag " + (it[1] ? "ok" : "");
-        sp.textContent = it[0];
-        pills.appendChild(sp);
-      });
     }
   }
 
@@ -3026,15 +3047,30 @@
       });
     });
 
-    /* Drawer Open / Close */
+    /* Rules & Presence Source Entry */
     $("openAutoDrawerBtn").addEventListener("click", function () {
       openAutoDrawer();
     });
     $("drawerGoBleBtn").addEventListener("click", function (ev) {
       floodTo("proximity", "guard", ev.currentTarget, function () {
-        scrollToSection("bleLightCard");
+        scrollToSection("bleActionRows");
       });
     });
+    if ($("curveSection")) {
+      $("curveSection").addEventListener("toggle", function () {
+        if ($("curveSection").open && state) {
+          renderLampCurve(state);
+          renderDisplayCurve(state);
+        }
+      });
+     }
+    if ($("bleBackupMenu")) {
+      $("bleBackupMenu").addEventListener("toggle", function () {
+        if (!$("bleBackupMenu").open && bleMenuOpenState.backup) {
+          closeBleSlotDropdown("backup");
+        }
+      });
+    }
 
     /* Primary Light Controls */
     $("lampPowerBtn").addEventListener("click", function () {
@@ -3182,7 +3218,13 @@
 
     /* External Display Controls (Desktop Quick Card & Devices Section) */
     $("goDisplayTabBtn").addEventListener("click", function () {
-      activateTab("devices", { scrollId: "displaySection" });
+      var curveDet = $("curveSection");
+      if (curveDet) curveDet.open = true;
+      activateTab("devices", { scrollId: "curveSection" });
+      if (state) {
+        renderLampCurve(state);
+        renderDisplayCurve(state);
+      }
     });
     bindLiveSlider({
       id: "homeDisplayBrightSlider",
@@ -3196,24 +3238,14 @@
         return { brightness: val };
       },
     });
-    bindLiveSlider({
-      id: "displayBrightSlider",
-      dragKey: "devDisp",
-      debounceKey: "devDisp",
-      endpoint: "/api/display_brightness",
-      onInput: function (val) {
-        $("displayBrightVal").textContent = val + "%";
-      },
-      payload: function (val) {
-        return { brightness: val };
-      },
-    });
     $("homeDisplayRestoreBtn").addEventListener("click", function () {
       runAction({ action: "restore_display_auto_brightness" });
     });
-    $("displayRestoreBtn").addEventListener("click", function () {
-      runAction({ action: "restore_display_auto_brightness" });
-    });
+    if ($("homeDisplayAutoSwitch")) {
+      $("homeDisplayAutoSwitch").addEventListener("change", function (e) {
+        saveConfig({ display_auto_brightness_enabled: e.target.checked });
+      });
+    }
     $("scanDisplayBtn").addEventListener("click", function () {
       runAction({ action: "sync_displays" });
     });
@@ -3325,6 +3357,7 @@
       $("lampMaxVal").textContent = maxV + "%";
       var thV = Number($("brightThresholdRange").value || 100);
       $("lampRangeSummary").textContent = t("ambient_curve_note", { min: v, max: maxV, th: thV });
+      updateCurveMenuSummary();
       if (state) {
         renderLampCurve(Object.assign({}, state, {
           min_brightness: v,
@@ -3348,6 +3381,7 @@
       $("lampMinVal").textContent = minV + "%";
       var thV = Number($("brightThresholdRange").value || 100);
       $("lampRangeSummary").textContent = t("ambient_curve_note", { min: minV, max: v, th: thV });
+      updateCurveMenuSummary();
       if (state) {
         renderLampCurve(Object.assign({}, state, {
           min_brightness: minV,
@@ -3520,11 +3554,6 @@
     document.querySelectorAll("#breakDurationChips [data-break-dur]").forEach(function (b) {
       b.addEventListener("click", function () {
         saveConfig({ break_duration_seconds: Number(b.getAttribute("data-break-dur")) });
-      });
-    });
-    document.querySelectorAll("#breakNaturalResetChips [data-break-rst]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        saveConfig({ break_natural_reset_minutes: Number(b.getAttribute("data-break-rst")) });
       });
     });
     $("breakDaytimeGlowSwitch").addEventListener("change", function (e) {
@@ -3761,14 +3790,6 @@
     $("bleAutoLockSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_auto_lock_enabled: e.target.checked });
     });
-    $("bleAwayLockGuardSwitch").addEventListener("change", function (e) {
-      saveConfig({ ble_away_lock_guard_enabled: e.target.checked });
-    });
-    document.querySelectorAll("#bleAwayLockGuardIntervalChips [data-val]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        saveConfig({ ble_away_lock_guard_interval_minutes: Number(b.getAttribute("data-val")) });
-      });
-    });
     $("bleLightSyncSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_light_sync_enabled: e.target.checked });
     });
@@ -3810,6 +3831,7 @@
       $("bleUnlockRssiLabel").textContent = v + " dBm";
       $("bleLockRssiRange").value = String(lockV);
       $("bleLockRssiLabel").textContent = lockV + " dBm";
+      updateBleDiagSummary();
       return [v, lockV];
     }
 
@@ -3820,6 +3842,7 @@
       $("bleLockRssiLabel").textContent = v + " dBm";
       $("bleUnlockRssiRange").value = String(nearV);
       $("bleUnlockRssiLabel").textContent = nearV + " dBm";
+      updateBleDiagSummary();
       return [nearV, v];
     }
 
@@ -3863,36 +3886,15 @@
         saveConfig({ ble_signal_timeout: Number(b.getAttribute("data-val")) });
       });
     });
-    document.querySelectorAll("#bleScanMinChips [data-val]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        saveConfig({ ble_scan_min_rssi: Number(b.getAttribute("data-val")) });
-      });
-    });
 
-    document.querySelectorAll("#bleUnlockModeSeg [data-unlock-mode]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        saveConfig({ ble_wake_without_unlocking: b.getAttribute("data-unlock-mode") === "wake" });
-      });
-    });
     $("bleSleepDispSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_sleep_display_on_lock: e.target.checked });
-    });
-    document.querySelectorAll("#bleLockMethodSeg [data-lock-method]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        saveConfig({ ble_use_screensaver: b.getAttribute("data-lock-method") === "screensaver" });
-      });
     });
     $("blePauseMediaSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_pause_now_playing: e.target.checked });
     });
     $("blePassiveSwitch").addEventListener("change", function (e) {
       saveConfig({ ble_passive_mode: e.target.checked });
-    });
-    $("bleNotifyLockSwitch").addEventListener("change", function (e) {
-      saveConfig({ ble_notify_on_lock: e.target.checked });
-    });
-    $("bleEventScriptSwitch").addEventListener("change", function (e) {
-      saveConfig({ ble_run_event_script: e.target.checked });
     });
 
     /* Devices: Mijia & Display Curve */
@@ -3913,12 +3915,6 @@
       runAction({ action: "refresh_devices" });
     });
 
-    $("displayAutoSwitch").addEventListener("change", function (e) {
-      saveConfig({ display_auto_brightness_enabled: e.target.checked });
-    });
-    $("displayGammaSwitch").addEventListener("change", function (e) {
-      saveConfig({ display_gamma_fallback: e.target.checked });
-    });
     function commitDispCurve(mn, mx) {
       var seq = (dragSeq.dispCurve || 0) + 1;
       dragSeq.dispCurve = seq;
@@ -3945,6 +3941,7 @@
 
     function updateDispCurvePreview(mn, mx, pk) {
       $("displayRangeSummary").textContent = t("display_curve_note", { min: mn, max: mx, lux: pk });
+      updateCurveMenuSummary();
       if (state) {
         renderDisplayCurve(Object.assign({}, state, {
           display_min_brightness: mn,

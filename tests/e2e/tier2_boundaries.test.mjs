@@ -169,12 +169,13 @@ describe(
       }
     });
 
-    it("T2-07: Query deep-link tabs (?tab=unknown, guard, auto_rules, proximity_adv, display, devices_composer) route safely", async () => {
+    it("T2-07: Query deep-link tabs (?tab=unknown, guard, auto_rules, proximity_adv, proximityAdv, display, devices_composer) route safely", async () => {
       for (const [qTab, expectedPanel, checkExpr] of [
         ["unknown_xyz", "tab-lighting", "true"],
         ["guard", "tab-devices", 'Boolean(document.getElementById("autoRulesSection"))'],
         ["auto_rules", "tab-devices", 'Boolean(document.getElementById("autoRulesSection"))'],
-        ["proximity_adv", "tab-proximityAdv", "true"],
+        ["proximity_adv", "tab-proximity", 'document.getElementById("bleDiagDetails").open === true'],
+        ["proximityAdv", "tab-proximity", 'document.getElementById("bleDiagDetails").open === true'],
         ["display", "tab-devices", "true"],
         ["devices_composer", "tab-devices", '!document.getElementById("groupComposerBox").hidden'],
       ]) {
@@ -271,6 +272,7 @@ describe(
         try {
           await gotoTab(page, "devices");
           await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+          await ensureDetailsOpenFor(page, "#lampMinRange");
 
           await page.setRangeValue("#lampMinRange", 32, { commit: false });
           await sleep(30);
@@ -380,6 +382,7 @@ describe(
           );
           await gotoTab(page, "devices");
           await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+          await ensureDetailsOpenFor(page, "#lampCurveSvg");
           const hasNan = await page.evaluate(
             `document.getElementById("lampCurveSvg").innerHTML.includes("NaN") || document.getElementById("displayCurveSvg").innerHTML.includes("NaN")`,
           );
@@ -626,8 +629,8 @@ describe(
 
       const page = await openDashboard(browser, server);
       try {
-        await gotoTab(page, "proximityAdv");
-        await page.waitFor('document.getElementById("tab-proximityAdv").classList.contains("active")');
+        await gotoTab(page, "proximity");
+        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
         await ensureDetailsOpenFor(page, "#bleLockRssiRange");
 
         // Drag lock RSSI above unlock RSSI (-60) -> UI pushes unlock RSSI up to match
@@ -704,8 +707,8 @@ describe(
     it("T2-25: BLE RSSI exact bounds (-95..-30) and delay/timeout chip boundaries persist cleanly", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await gotoTab(page, "proximityAdv");
-        await page.waitFor('document.getElementById("tab-proximityAdv").classList.contains("active")');
+        await gotoTab(page, "proximity");
+        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
         await ensureDetailsOpenFor(page, "#bleUnlockRssiRange");
 
         await page.setRangeValue("#bleLockRssiRange", -95, { commit: true });
@@ -714,6 +717,7 @@ describe(
         await sleep(340);
         await page.click('#bleLockDelayChips [data-val="60"]');
         await page.waitFor('!window.LumiClient.isBusy()');
+        await ensureDetailsOpenFor(page, "#bleTimeoutChips");
         await page.click('#bleTimeoutChips [data-val="300"]');
         await page.waitFor('!window.LumiClient.isBusy()');
 
@@ -795,7 +799,7 @@ describe(
         await server.testSetState({
           update: {
             state: "ready",
-            latest_version: "2.1.0",
+            latest_version: "2.2.0",
             can_install: false,
             release_notes: "Dev mode check",
           },
@@ -829,7 +833,7 @@ describe(
       await server.testSetState({
         update: {
           state: "downloading",
-          latest_version: "2.1.0",
+          latest_version: "2.2.0",
           progress: 0.45,
           downloaded_bytes: 7077888,
           total_bytes: 15728640,
@@ -850,7 +854,7 @@ describe(
         await server.testSetState({
           update: {
             state: "ready",
-            latest_version: "2.1.0",
+            latest_version: "2.2.0",
             progress: 1.0,
             can_install: true,
           },
@@ -922,11 +926,12 @@ describe(
       }
     });
 
-    it("T2-33: LAN probe (#probeLanBtn in #mijiaSection on #tab-devices) returns distinct localized toasts for online, rpc_unresponsive, and not_found", async () => {
+    it("T2-33: LAN probe (#probeLanBtn inside #mijiaDiagMenu on #tab-devices) returns distinct localized toasts for online, rpc_unresponsive, and not_found", async () => {
       const page = await openDashboard(browser, server);
       try {
         await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+        await ensureDetailsOpenFor(page, "#probeLanBtn");
 
         // 1. Online
         await page.click("#probeLanBtn");
@@ -1033,6 +1038,7 @@ describe(
 
         await gotoTab(page, "proximity");
         await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+        await ensureDetailsOpenFor(page, "#bleOpenAxBtn");
         await server.testSetState({ raise_next_request: true });
         await page.click("#bleOpenAxBtn");
         await sleep(100);
@@ -1048,6 +1054,7 @@ describe(
       try {
         await gotoTab(page, "devices");
         await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+        await ensureDetailsOpenFor(page, "#brightThresholdRange");
 
         await server.testSetState({ raise_next_request: true });
         await page.setRangeValue("#brightThresholdRange", 240, { commit: true });
@@ -1076,7 +1083,8 @@ describe(
         await page.waitFor('!window.LumiClient.isBusy()');
         assert.equal(await page.evaluate(`document.getElementById("rhythmMorningTime").value`), "07:30");
 
-        await gotoTab(page, "proximityAdv");
+        await gotoTab(page, "proximity");
+        await ensureDetailsOpenFor(page, "#bleUnlockRssiRange");
         await server.testSetState({ raise_next_request: true });
         await page.setRangeValue("#bleUnlockRssiRange", -45, { commit: true });
         await page.waitFor('!window.LumiClient.isBusy()');
@@ -1223,7 +1231,7 @@ describe(
         focus: { state: "paused_away", remaining_seconds: 900, total_seconds: 1500 },
         update: {
           state: "ready",
-          latest_version: "2.1.0",
+          latest_version: "2.2.0",
           can_install: true,
         },
       });

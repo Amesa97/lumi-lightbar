@@ -4,6 +4,8 @@ import { MockUIServer } from "./server_harness.mjs";
 import { CdpBrowser, checkChromeAvailability } from "./cdp_client.mjs";
 import {
   VIEWPORTS,
+  DASHBOARD_TABS,
+  SECONDARY_MENU_IDS,
   INCLUDE_M1,
   sleep,
   openDashboard,
@@ -58,7 +60,7 @@ describe(
         await server.testSetState({
           language: lang,
           ui_theme: theme,
-          update: { state: "ready", latest_version: "2.1.0", can_install: true },
+          update: { state: "ready", latest_version: "2.2.0", can_install: true },
         });
         const page = await openPopover(browser, server, {
           viewport: VIEWPORTS.POPOVER,
@@ -97,7 +99,7 @@ describe(
       ["T3-08", "en", "dark"],
     ];
     for (const [tid, lang, theme] of deskCombos) {
-      it(`${tid}: Dashboard Desktop (956x784) all 6 tabs for ${lang}/${theme}`, async () => {
+      it(`${tid}: Dashboard Desktop (956x784) all 5 tabs for ${lang}/${theme}`, async () => {
         await server.testSetState({ language: lang, ui_theme: theme, rhythm_enabled: true });
         const page = await openDashboard(browser, server, {
           viewport: VIEWPORTS.DESKTOP,
@@ -109,7 +111,7 @@ describe(
             theme,
           );
 
-          for (const tab of ["lighting", "rhythm", "devices", "proximity", "proximityAdv", "settings"]) {
+          for (const tab of DASHBOARD_TABS) {
             await gotoTab(page, tab);
             await page.waitFor(`document.getElementById("tab-${tab}").classList.contains("active")`);
             await assertI18nIntegrity(page, lang, `${tid} ${tab}`);
@@ -118,15 +120,17 @@ describe(
             await assertDragStripClearance(page, `${tid} ${tab}`);
           }
 
-          // Check #rhythmCurveSvg non-zero box on #tab-rhythm
+          // Check #rhythmCurveSvg non-zero box on #tab-rhythm while secondary menus stay collapsed
           await gotoTab(page, "rhythm");
           const rhyBox = await page.evaluate(
             `(() => { const r = document.getElementById("rhythmCurveSvg").getBoundingClientRect(); return { width: r.width, height: r.height }; })()`,
           );
           assert.ok(rhyBox.width > 100 && rhyBox.height > 40);
 
-          // Check #lampCurveSvg & #displayCurveSvg non-zero boxes directly inside #curveSection on #tab-devices
+          // Check #lampCurveSvg & #displayCurveSvg non-zero boxes when opening #curveSection on #tab-devices
           await gotoTab(page, "devices");
+          assert.equal(await page.evaluate(`document.getElementById("curveSection").open`), false);
+          await ensureDetailsOpenFor(page, "#lampCurveSvg");
           const curveBoxes = await page.evaluate(`(() => {
             const lr = document.getElementById("lampCurveSvg").getBoundingClientRect();
             const dr = document.getElementById("displayCurveSvg").getBoundingClientRect();
@@ -134,6 +138,9 @@ describe(
           })()`);
           assert.ok(curveBoxes.lw > 100 && curveBoxes.lh > 40);
           assert.ok(curveBoxes.dw > 100 && curveBoxes.dh > 40);
+          await assertI18nIntegrity(page, lang, `${tid} devices curves open`);
+          await assertNoHorizontalOverflow(page, `${tid} devices curves open`);
+          await assertNoTextClipping(page, `${tid} devices curves open`);
           page.assertZeroErrors(tid);
         } finally {
           await page.close();
@@ -161,7 +168,7 @@ describe(
           );
           assert.equal(cols, 1, `Expected 1-column collapse at 760px width, got ${cols}`);
 
-          for (const tab of ["lighting", "rhythm", "devices", "proximity", "proximityAdv", "settings"]) {
+          for (const tab of DASHBOARD_TABS) {
             await gotoTab(page, tab);
             await page.waitFor(`document.getElementById("tab-${tab}").classList.contains("active")`);
             await assertI18nIntegrity(page, lang, `${tid} ${tab}`);
@@ -368,31 +375,48 @@ describe(
       }
     });
 
-    it("T3-19: Remaining <details> collapsibles (#rhythmStagesDetails, #lampModeDetails) retain open state across module/tab switches", async () => {
+    it("T3-19: Secondary <details> menus start collapsed by default and retain user-expanded state across module/tab switches", async () => {
       const page = await openDashboard(browser, server);
       try {
-        await ensureDetailsOpenFor(page, "#lampModeGrid");
+        // Fresh open: all 11 secondary menus start collapsed
+        const initiallyOpen = await page.evaluate(
+          `${JSON.stringify(SECONDARY_MENU_IDS)}.filter((id) => document.getElementById(id)?.open !== false)`,
+        );
+        assert.deepEqual(initiallyOpen, [], `Expected all secondary menus collapsed initially, got open: ${initiallyOpen.join(", ")}`);
+
         await gotoTab(page, "rhythm");
         await page.waitFor('document.getElementById("tab-rhythm").classList.contains("active")');
+        await ensureDetailsOpenFor(page, "#focusLightSwitch");
         await ensureDetailsOpenFor(page, "#rhythmMorningCtRange");
 
-        await gotoTab(page, "proximityAdv");
-        await page.waitFor('document.getElementById("tab-proximityAdv").classList.contains("active")');
+        await gotoTab(page, "devices");
+        await page.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+        await ensureDetailsOpenFor(page, "#lampCurveSvg");
+
+        await gotoTab(page, "proximity");
+        await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+        await ensureDetailsOpenFor(page, "#bleUnlockRssiRange");
         assert.equal(
           await page.evaluate(`document.getElementById("bleAdvancedDetails").tagName`),
           "DIV",
         );
 
-        await gotoTab(page, "rhythm");
-        assert.equal(
-          await page.evaluate(`document.getElementById("rhythmStagesDetails").open`),
-          true,
-        );
+        // Switch across tabs and modules, then verify opened menus stayed open while untouched siblings stayed closed
         await gotoTab(page, "lighting");
-        assert.equal(
-          await page.evaluate(`document.getElementById("lampModeDetails").open`),
-          true,
-        );
+        await gotoTab(page, "rhythm");
+        assert.equal(await page.evaluate(`document.getElementById("focusSecMenu").open`), true);
+        assert.equal(await page.evaluate(`document.getElementById("rhythmStagesDetails").open`), true);
+        assert.equal(await page.evaluate(`document.getElementById("breakSecMenu").open`), false);
+
+        await gotoTab(page, "devices");
+        assert.equal(await page.evaluate(`document.getElementById("curveSection").open`), true);
+        assert.equal(await page.evaluate(`document.getElementById("advRulesMenu").open`), false);
+        assert.equal(await page.evaluate(`document.getElementById("mijiaDiagMenu").open`), false);
+
+        await gotoTab(page, "proximity");
+        assert.equal(await page.evaluate(`document.getElementById("bleDiagDetails").open`), true);
+        assert.equal(await page.evaluate(`document.getElementById("bleMoreActionsMenu").open`), false);
+        assert.equal(await page.evaluate(`document.getElementById("bleAdvTimingMenu").open`), false);
         page.assertZeroErrors("T3-19");
       } finally {
         await page.close();
@@ -428,11 +452,12 @@ describe(
       }
     });
 
-    it("T3-21: Tab 2 Focus & Break are full-width split cards (main controls + always-visible rules) with no dangling half-columns", async () => {
-      for (const [lang, viewport, expectSplit] of [
-        ["zh", VIEWPORTS.DESKTOP, true],
-        ["en", VIEWPORTS.DESKTOP, true],
-        ["zh", VIEWPORTS.COMPACT, false],
+    it("T3-21: Single-column #tab-rhythm and single-page #tab-proximity keep full-width aligned cards with collapsed secondary menus and zero wrapped titles", async () => {
+      for (const [lang, viewport] of [
+        ["zh", VIEWPORTS.DESKTOP],
+        ["en", VIEWPORTS.DESKTOP],
+        ["zh", VIEWPORTS.COMPACT],
+        ["en", VIEWPORTS.COMPACT],
       ]) {
         const label = `${lang} ${viewport.width}x${viewport.height}`;
         await server.testSetState({ language: lang, ui_theme: "light" });
@@ -445,52 +470,108 @@ describe(
 
           const m = await page.evaluate(`(() => {
             const rect = (el) => el.getBoundingClientRect();
-            const cardMetrics = (id) => {
+            const cardMetrics = (id, secId) => {
               const card = document.getElementById(id);
+              const sec = document.getElementById(secId);
               const cr = rect(card);
               const children = [...card.children].filter((el) => {
                 const st = getComputedStyle(el);
                 return !el.hidden && st.display !== "none" && st.visibility !== "hidden" && rect(el).height > 0;
               });
               const lastRect = rect(children[children.length - 1]);
-              const main = card.querySelector(".wellness-main");
-              const rules = card.querySelector(".wellness-rules");
               return {
                 width: cr.width,
                 left: cr.left,
                 bottomGap: cr.bottom - lastRect.bottom,
-                detailsCount: card.querySelectorAll("details").length,
-                main: main ? { left: rect(main).left, right: rect(main).right, bottom: rect(main).bottom, top: rect(main).top } : null,
-                rules: rules ? { left: rect(rules).left, top: rect(rules).top } : null,
+                secCollapsed: Boolean(sec) && sec.tagName === "DETAILS" && sec.open === false,
+                noLegacySplit: !card.querySelector(".wellness-main") && !card.querySelector(".wellness-rules"),
               };
             };
+            const hero = document.querySelector(".focus-hero-box");
+            const hr = rect(hero);
+            const presetRow = document.getElementById("focusPresetRow");
+            const pr = rect(presetRow);
+            const presetChildren = [...presetRow.children].map((el) => {
+              const r = rect(el);
+              return { text: (el.textContent || el.placeholder || "").trim(), left: r.left, right: r.right };
+            });
             const num = document.getElementById("focusCustomMinInput");
             return {
-              focus: cardMetrics("focusMainCard"),
-              brk: cardMetrics("breakMainCard"),
+              focus: cardMetrics("focusMainCard", "focusSecMenu"),
+              brk: cardMetrics("breakMainCard", "breakSecMenu"),
+              rhy: cardMetrics("rhythmMainCard", "rhythmStagesDetails"),
               rhythmWidth: rect(document.getElementById("rhythmMainCard")).width,
               rhythmLeft: rect(document.getElementById("rhythmMainCard")).left,
               numAppearance: getComputedStyle(num).appearance || getComputedStyle(num).webkitAppearance,
+              heroLeft: hr.left,
+              heroRight: hr.right,
+              heroClientWidth: hero.clientWidth,
+              heroScrollWidth: hero.scrollWidth,
+              presetScrollWidth: presetRow.scrollWidth,
+              presetLeft: pr.left,
+              presetRight: pr.right,
+              presetChildren,
             };
           })()`);
 
-          for (const [name, c] of [["focusMainCard", m.focus], ["breakMainCard", m.brk]]) {
+          assert.ok(
+            m.heroScrollWidth <= m.heroClientWidth + 1 && m.presetScrollWidth <= m.heroClientWidth + 1,
+            `${label}: #focusPresetRow overflows .focus-hero-box (${JSON.stringify({ heroClientWidth: m.heroClientWidth, heroScrollWidth: m.heroScrollWidth, presetScrollWidth: m.presetScrollWidth })})`,
+          );
+          for (const ch of m.presetChildren) {
+            assert.ok(
+              ch.left >= m.heroLeft + 4 && ch.right <= m.heroRight - 4,
+              `${label}: focus preset item "${ch.text}" overflows .focus-hero-box borders (${ch.left}..${ch.right} vs ${m.heroLeft}..${m.heroRight})`,
+            );
+          }
+
+          for (const [name, c] of [["focusMainCard", m.focus], ["breakMainCard", m.brk], ["rhythmMainCard", m.rhy]]) {
             assert.ok(Math.abs(c.width - m.rhythmWidth) <= 2, `${label}: ${name} width ${c.width} != rhythmMainCard ${m.rhythmWidth}`);
             assert.ok(Math.abs(c.left - m.rhythmLeft) <= 2, `${label}: ${name} is not aligned with rhythmMainCard`);
-            assert.equal(c.detailsCount, 0, `${label}: ${name} should not contain collapsible <details>`);
+            assert.equal(c.secCollapsed, true, `${label}: ${name} secondary menu must be collapsed by default`);
+            assert.equal(c.noLegacySplit, true, `${label}: ${name} should be clean single-column (no .wellness-rules)`);
             assert.ok(c.bottomGap <= 28, `${label}: ${name} stretched blank bottomGap=${c.bottomGap}`);
-            assert.ok(c.main && c.rules, `${label}: ${name} must have .wellness-main and .wellness-rules`);
-            if (expectSplit) {
-              assert.ok(c.rules.left >= c.main.right, `${label}: ${name} rules column should sit to the right of main controls`);
-            } else {
-              assert.ok(c.rules.top >= c.main.bottom - 1, `${label}: ${name} rules should stack below main controls on compact width`);
-            }
           }
           assert.equal(m.numAppearance, "textfield", `${label}: #focusCustomMinInput native spin arrows should be hidden`);
 
-          await assertNoHorizontalOverflow(page, `T3-21 ${label}`);
-          await assertNoTextClipping(page, `T3-21 ${label}`);
-          await assertI18nIntegrity(page, lang, `T3-21 ${label}`);
+          await assertNoHorizontalOverflow(page, `T3-21 rhythm ${label}`);
+          await assertNoTextClipping(page, `T3-21 rhythm ${label}`);
+          await assertI18nIntegrity(page, lang, `T3-21 rhythm ${label}`);
+
+          // Also verify single-page #tab-proximity full-width balanced alignment & 4 single-line core switch titles
+          await gotoTab(page, "proximity");
+          await page.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
+          const prox = await page.evaluate(`(() => {
+            const rect = (el) => el.getBoundingClientRect();
+            const cards = ["bleDeviceCard", "bleActionRows", "bleAuthCard", "bleDiagDetails"].map((id) => {
+              const r = rect(document.getElementById(id));
+              return { id, left: r.left, width: r.width, height: r.height };
+            });
+            const coreRows = [...document.querySelectorAll("#bleActionRows > .rule-rows > .rule-row")];
+            const wrappedTitles = coreRows
+              .map((row) => row.querySelector(".rule-title"))
+              .filter((t) => t && rect(t).height > 28)
+              .map((t) => t.textContent.trim());
+            return {
+              cards,
+              coreRowCount: coreRows.length,
+              wrappedTitles,
+              allSecCollapsed: ["bleBackupMenu", "bleMoreActionsMenu", "bleAuthCard", "bleDiagDetails"].every(
+                (id) => document.getElementById(id)?.open === false,
+              ),
+            };
+          })()`);
+          assert.equal(prox.coreRowCount, 4, `${label}: Expected 4 core switches on #bleActionRows`);
+          assert.deepEqual(prox.wrappedTitles, [], `${label}: Core BLE switch titles wrapped onto multiple lines: ${prox.wrappedTitles.join(", ")}`);
+          assert.equal(prox.allSecCollapsed, true, `${label}: Expected all 4 proximity secondary menus collapsed`);
+          const baseCard = prox.cards[0];
+          for (const c of prox.cards) {
+            assert.ok(Math.abs(c.width - baseCard.width) <= 2 && Math.abs(c.left - baseCard.left) <= 2, `${label}: ${c.id} misaligned with #bleDeviceCard`);
+          }
+
+          await assertNoHorizontalOverflow(page, `T3-21 proximity ${label}`);
+          await assertNoTextClipping(page, `T3-21 proximity ${label}`);
+          await assertI18nIntegrity(page, lang, `T3-21 proximity ${label}`);
           page.assertZeroErrors(`T3-21 ${label}`);
         } finally {
           await page.close();

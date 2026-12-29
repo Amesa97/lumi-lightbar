@@ -130,12 +130,14 @@ describe(
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.click('#luxPresetChips [data-lux="130"]');
         await dash.waitFor('!window.LumiClient.isBusy()');
+        await ensureDetailsOpenFor(dash, "#brightThresholdRange");
         await dash.setRangeValue("#brightThresholdRange", 180, { commit: true });
         await sleep(320);
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.setRangeValue("#lampMinRange", 30, { commit: true });
         await sleep(320);
         await dash.waitFor('!window.LumiClient.isBusy()');
+        await ensureDetailsOpenFor(dash, "#lanOnlySwitch");
         await dash.click("#lanOnlySwitch");
         await dash.waitFor('!window.LumiClient.isBusy()');
 
@@ -192,6 +194,7 @@ describe(
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.click('#breakIntervalChips [data-break-int="30"]');
         await dash.waitFor('!window.LumiClient.isBusy()');
+        await ensureDetailsOpenFor(dash, "#breakDurationChips");
         await dash.click('#breakDurationChips [data-break-dur="30"]');
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.click("#breakResetBtn");
@@ -232,7 +235,7 @@ describe(
       }
     });
 
-    it("T4-04: External display + ambient curve calibration (Home slider -> Devices curve -> restore auto)", async () => {
+    it("T4-04: External display + ambient curve calibration (Home slider -> #goDisplayTabBtn opens #curveSection -> restore auto)", async () => {
       const dash = await openDashboard(browser, server);
       try {
         await dash.setRangeValue("#homeDisplayBrightSlider", 40, { commit: true });
@@ -240,9 +243,10 @@ describe(
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.waitFor('!document.getElementById("homeDisplayRestoreBtn").hidden');
 
-        await gotoTab(dash, "devices");
-        await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
-        await ensureDetailsOpenFor(dash, "#dispMinRange");
+        await dash.click("#goDisplayTabBtn");
+        await dash.waitFor(
+          'document.getElementById("tab-devices").classList.contains("active") && document.getElementById("curveSection").open === true',
+        );
 
         await dash.setRangeValue("#dispMinRange", 25, { commit: true });
         await sleep(340);
@@ -251,8 +255,10 @@ describe(
         await sleep(340);
         await dash.waitFor('!window.LumiClient.isBusy()');
 
-        await dash.click("#displayRestoreBtn");
-        await dash.waitFor('document.getElementById("displayRestoreBtn").hidden');
+        await gotoTab(dash, "lighting");
+        await dash.waitFor('document.getElementById("tab-lighting").classList.contains("active")');
+        await dash.click("#homeDisplayRestoreBtn");
+        await dash.waitFor('document.getElementById("homeDisplayRestoreBtn").hidden');
         await assertNoHorizontalOverflow(dash, "T4-04");
         dash.assertZeroErrors("T4-04");
       } finally {
@@ -263,7 +269,7 @@ describe(
     it("T4-05: Two-block Presence & In-App Auto-Update end-to-end journey", async () => {
       await server.testSetState({
         mock_latest_release: {
-          version: "2.1.0",
+          version: "2.2.0",
           release_notes: "- Dual-module UI\n- Signed auto-updater",
           can_install: true,
         },
@@ -284,8 +290,13 @@ describe(
       const dash = await openDashboard(browser, server);
       try {
         await dash.waitFor('document.getElementById("tab-proximity").classList.contains("active")');
-        await dash.click('#bleUnlockModeSeg [data-unlock-mode="wake"]');
+        // Simplified wake-only mode = #bleWakeSwitch ON + #bleAutoUnlockSwitch OFF (replaces pruned #bleUnlockModeSeg)
+        await dash.click("#bleAutoUnlockSwitch");
         await dash.waitFor('!window.LumiClient.isBusy()');
+        const bleSt = (await server.apiGet("/api/state")).data.ble;
+        assert.equal(bleSt.wake_on_proximity, true);
+        assert.equal(bleSt.auto_unlock_enabled, false);
+        assert.equal(bleSt.wake_without_unlocking, false);
 
         // Click #footVerBtn -> transitions to #tab-settings and hides module sub-nav
         await dash.click("#footVerBtn");
@@ -385,6 +396,7 @@ describe(
 
         await gotoTab(dash, "devices");
         await dash.waitFor('document.getElementById("tab-devices").classList.contains("active")');
+        await ensureDetailsOpenFor(dash, "#probeLanBtn");
         await dash.click("#probeLanBtn");
         await dash.waitFor('!window.LumiClient.isBusy()');
         await dash.click("#syncActionBtn");
@@ -408,9 +420,10 @@ describe(
         assert.equal(await dash.evaluate(`document.getElementById("tab-proximity").classList.contains("active")`), true);
         assert.equal(await dash.evaluate(`document.getElementById("appWindow").getAttribute("data-module")`), "guard");
         assert.equal(await dash.evaluate(`document.getElementById("navBtnLighting").hidden`), true);
+        assert.equal(await dash.evaluate(`document.getElementById("bleDiagDetails").open`), false);
 
-        await gotoTab(dash, "proximityAdv");
-        await dash.waitFor(`document.getElementById("tab-proximityAdv").classList.contains("active")`);
+        await ensureDetailsOpenFor(dash, "#bleUnlockRssiRange");
+        assert.equal(await dash.evaluate(`document.getElementById("bleDiagDetails").open`), true);
 
         await dash.click('.module-seg-btn[data-module="glow"]');
         await dash.waitFor(`document.getElementById("tab-lighting").classList.contains("active")`, { timeoutMs: 4000 });

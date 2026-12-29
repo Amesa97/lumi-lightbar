@@ -1,3 +1,7 @@
+# Lumi 2.1.0
+
+Streamlined UX & configuration release consolidating **`随身 (Presence)` into a single clean page (`随身锁屏`)** (primary device selector, 3-state control, 4 balanced arrival/departure core switches, and smart-collapsing `✓ 已就绪` permissions & live diagnostics), introducing **11 collapsed-by-default secondary menus (`.sec-menu` / `.sec-card`)** with live 1-line summaries across Focus, Break, Rhythm, Devices, and Presence, **pruning 10 redundant/legacy UI options with automatic backend healing** (`_normalize_pruned_config_fields`: automatic 5m away lock guard tied to `ble_auto_lock_enabled`, `-85 dBm` BLE scan threshold, direct native lock, and automatic DDC-to-Gamma display fallback), and polishing the **full-width bottom `打开完整面板 →` (`#footDashBtn`) in Menu Bar Popover**, **compact external display Desk card with direct ambient-follow switch (`#homeDisplayAutoSwitch`)**, and **centered non-overflowing localized Focus duration presets (`#focusPresetRow`)**. See [CHANGELOG.md](CHANGELOG.md).
+
 # Lumi 2.0.0
 
 Major architecture & UI release introducing the **`光感 (Light)` / `随身 (Presence)` dual-module Desktop Console** (interactive split home screen with color-flood & curtain transitions, inline Auto Lighting Rules & lamp/display dimming curves without a slide-over drawer, and separated `Devices & Actions` vs `Signal & Advanced` views), a **vivid two-card Menu Bar Popover** (warm-amber `光感` + cool-indigo `随身` gradient cards with single-row quick pills, Focus timer & inline update bar), **decoupled ambient lux thresholds** (`als_gate_lux` for skip-auto-on / seated dim auto-on vs `bright_lux_threshold` for the dimming curve floor, migrated automatically from v1.x), and a **built-in signed GitHub Releases auto-updater** (`updater.py` / `UpdateManager` with background DMG staging, SHA-256 & code-signature / Team ID verification, and one-click Install & Relaunch with rollback), while removing the redundant wireless peripheral battery hub (`WirelessManager` / `wireless_hid_usb` / `lumi battery`) and isolating payload redaction in `lightbar_proximity/privacy.py`. See [CHANGELOG.md](CHANGELOG.md).
@@ -72,11 +76,11 @@ Standalone native Bluetooth proximity & Mac lock/unlock (`Proximity & Unlock` / 
 
 ## Quick Setup for Proximity & Unlock
 
-1. Install and launch **`Lumi.app` (`2.0.0`)**.
-2. Open Lumi Console → **随身 (`Presence`) → 设备与动作 (`Devices & Actions`)**:
-   - Choose your iPhone, Apple Watch, or BLE device directly from the **Select Bluetooth Unlock Device (`选择用于解锁的蓝牙设备`)** dropdown menu (nearby devices are scanned automatically and sorted strongest-signal first).
-   - Enable any combination of **Wake Display on Proximity**, **Auto-Unlock Mac When Nearby**, **Auto-Lock Mac When Away**, and **Sync Desk Lighting on Arrival & Leave**.
-   - For automatic password unlock: save your login password to macOS Keychain via **Set Password… (`设置密码…`)** and grant **Accessibility** permission to `Lumi.app`.
+1. Install and launch **`Lumi.app` (`2.1.0`)**.
+2. Open Lumi Console → **随身 (`Presence`)**:
+   - Choose your iPhone, Apple Watch, or BLE device directly from the **Primary Device (`主设备`)** dropdown menu (nearby devices are scanned automatically and sorted strongest-signal first; expand **Backup Device** if you carry both a phone and a watch).
+   - Enable any combination of **Wake Display (`靠近时唤醒屏幕`)**, **Auto-Unlock (`靠近时自动解锁`)**, **Auto-Lock (`离开时自动锁屏`)**, and **Desk Light Sync (`靠近开灯，离开关灯`)** (plus **Turn Off Display After Lock** or **Pause Media** under *More Lock Actions*).
+   - For automatic password unlock: save your login password to macOS Keychain via **Set Password… (`设置密码…`)** and grant **Accessibility** permission to `Lumi.app` (once ready, the permissions card collapses automatically with `✓ 已就绪`).
    - *macOS System Note*: After a reboot, logout, or macOS security policy reset, your first login requires manual password entry once.
 
 # Lumi 1.0.2
@@ -123,7 +127,7 @@ python3.11 -m venv .build-venv
 LIGHTBAR_TARGET_ARCH=arm64 LIGHTBAR_BUILD_PYTHON="$PWD/.build-venv/bin/python" bash scripts/package_release.sh
 ```
 
-Output artifact is written to `dist/Lumi-2.0.0-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
+Output artifact is written to `dist/Lumi-2.1.0-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
 
 ### macOS Gatekeeper Note (Unnotarized Community Builds) / 首次打开与 Gatekeeper 说明
 

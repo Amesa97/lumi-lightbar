@@ -1098,7 +1098,7 @@ class BLEIntegrationTests(unittest.TestCase):
             with self.subTest(interval_min=interval_min, lang=lang):
                 cfg = self._make_cfg(
                     language=lang,
-                    ble_auto_lock_enabled=False,
+                    ble_auto_lock_enabled=True,
                     ble_away_lock_guard_enabled=True,
                     ble_away_lock_guard_interval_minutes=interval_min,
                     ble_notify_on_lock=True,
@@ -1158,7 +1158,7 @@ class BLEIntegrationTests(unittest.TestCase):
 
     def test_away_lock_guard_defers_during_active_remote_and_locks_after(self) -> None:
         cfg = self._make_cfg(
-            ble_auto_lock_enabled=False,
+            ble_auto_lock_enabled=True,
             ble_away_lock_guard_enabled=True,
             ble_away_lock_guard_interval_minutes=5,
             ble_notify_on_lock=False,
@@ -1196,11 +1196,11 @@ class BLEIntegrationTests(unittest.TestCase):
             mgr.shutdown()
 
     def test_away_lock_guard_resets_on_return_pause_bt_off_sleep_or_disable(self) -> None:
-        scenarios = ("return", "pause", "bt_off", "sleep", "disable")
+        scenarios = ("return", "pause", "bt_off", "sleep", "disable", "auto_lock_off")
         for kind in scenarios:
             with self.subTest(kind=kind):
                 cfg = self._make_cfg(
-                    ble_auto_lock_enabled=False,
+                    ble_auto_lock_enabled=True,
                     ble_away_lock_guard_enabled=True,
                     ble_away_lock_guard_interval_minutes=5,
                     ble_notify_on_lock=False,
@@ -1238,6 +1238,13 @@ class BLEIntegrationTests(unittest.TestCase):
                         mgr.apply_config(cfg)
                         self.assertIsNone(mgr._away_guard_anchor_mono)
                         cfg.ble_away_lock_guard_enabled = True
+                    elif kind == "auto_lock_off":
+                        cfg.ble_auto_lock_enabled = False
+                        mgr.apply_config(cfg)
+                        self.assertIsNone(mgr._away_guard_anchor_mono)
+                        self.assertFalse(mgr.poll_away_lock_guard(now_mono=450.0))
+                        self.assertEqual(fake.lock_calls, [])
+                        cfg.ble_auto_lock_enabled = True
 
                     # Restarting must measure a fresh 5-minute window rather than locking immediately.
                     self.assertFalse(mgr.poll_away_lock_guard(now_mono=400.0))
@@ -1476,6 +1483,107 @@ class BLEIntegrationTests(unittest.TestCase):
             self.assertEqual(snap.get("auto_backup_reason"), "primary_lost")
         finally:
             backend.shutdown()
+
+    def test_pruned_options_defaults_load_config_healing_and_auto_lock_gate(self) -> None:
+        from lightbar_proximity.menubar import _VALID_DASHBOARD_TABS
+
+        # 1) Backwards-compatible dashboard tab aliases for single-page Presence tab
+        self.assertIn("proximity", _VALID_DASHBOARD_TABS)
+        self.assertIn("proximityAdv", _VALID_DASHBOARD_TABS)
+
+        # 2) AppConfig automatic defaults for pruned UI options
+        default_cfg = AppConfig()
+        self.assertFalse(default_cfg.ble_wake_without_unlocking)
+        self.assertFalse(default_cfg.ble_use_screensaver)
+        self.assertEqual(default_cfg.ble_scan_min_rssi, -85)
+        self.assertFalse(default_cfg.ble_notify_on_lock)
+        self.assertTrue(default_cfg.ble_away_lock_guard_enabled)
+        self.assertEqual(default_cfg.ble_away_lock_guard_interval_minutes, 5)
+        self.assertFalse(default_cfg.ble_run_event_script)
+        self.assertTrue(default_cfg.display_gamma_fallback)
+        self.assertEqual(default_cfg.break_natural_reset_minutes, 3)
+
+        # 3) load_config heals legacy stale values so removed UI toggles never strand users
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "did": "88990011",
+                        "ble_enabled": True,
+                        "ble_device_uuid": "00000000-1111-2222-3333-444444444444",
+                        "ble_auto_unlock_enabled": True,
+                        "ble_auto_lock_enabled": False,
+                        "ble_unlock_rssi": -58,
+                        "ble_lock_rssi": -78,
+                        "ble_wake_without_unlocking": True,
+                        "ble_use_screensaver": True,
+                        "ble_scan_min_rssi": -70,
+                        "ble_notify_on_lock": True,
+                        "ble_away_lock_guard_enabled": False,
+                        "ble_away_lock_guard_interval_minutes": 30,
+                        "ble_run_event_script": True,
+                        "display_gamma_fallback": False,
+                        "break_natural_reset_minutes": 5,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            healed = load_config(cfg_path)
+
+        self.assertEqual(healed.did, "88990011")
+        self.assertTrue(healed.ble_enabled)
+        self.assertTrue(healed.ble_auto_unlock_enabled)
+        self.assertFalse(healed.ble_auto_lock_enabled)
+        self.assertEqual(healed.ble_unlock_rssi, -58)
+        self.assertEqual(healed.ble_lock_rssi, -78)
+        self.assertFalse(healed.ble_wake_without_unlocking)
+        self.assertFalse(healed.ble_use_screensaver)
+        self.assertEqual(healed.ble_scan_min_rssi, -85)
+        self.assertFalse(healed.ble_notify_on_lock)
+        self.assertTrue(healed.ble_away_lock_guard_enabled)
+        self.assertEqual(healed.ble_away_lock_guard_interval_minutes, 5)
+        self.assertFalse(healed.ble_run_event_script)
+        self.assertTrue(healed.display_gamma_fallback)
+        self.assertEqual(healed.break_natural_reset_minutes, 3)
+
+        # 4) Healed ble_wake_without_unlocking=False allows auto-unlock, and away lock guard
+        #    ONLY fires when ble_auto_lock_enabled is ALSO True.
+        fake = FakeBLEBackend()
+        fake.screen_locked = True
+        fake.snapshot.update(signal_detected=True, presence=True, estimated_rssi=-50)
+        notes: list[tuple[str, str]] = []
+        mgr = BLEProximityManager(
+            lambda: healed,
+            lambda *_: None,
+            backend=fake,
+            notify_callback=lambda sub, body: notes.append((sub, body)),
+        )
+        try:
+            mgr.apply_config(healed)
+            self.assertEqual(fake.configured_payloads[-1]["scan_min_rssi"], -85)
+            st = mgr.get_status(screen_locked=True)
+            self.assertTrue(st["stage_unlock_ready"]["ready"])
+            self.assertNotIn("wake_without_unlocking", st["stage_unlock_ready"]["blocking_reasons"])
+
+            # Away & unlocked, but ble_auto_lock_enabled is False -> away guard must NOT fire
+            fake.screen_locked = False
+            fake.snapshot.update(signal_detected=False, presence=False)
+            self.assertFalse(mgr.poll_away_lock_guard(now_mono=100.0))
+            self.assertFalse(mgr.poll_away_lock_guard(now_mono=500.0))
+            self.assertIsNone(mgr._away_guard_anchor_mono)
+            self.assertEqual(fake.lock_calls, [])
+
+            # Turning on ble_auto_lock_enabled enables the 5-minute silent away lock guard
+            healed.ble_auto_lock_enabled = True
+            mgr.apply_config(healed)
+            self.assertFalse(mgr.poll_away_lock_guard(now_mono=500.0))
+            self.assertFalse(mgr.poll_away_lock_guard(now_mono=799.0))
+            self.assertTrue(mgr.poll_away_lock_guard(now_mono=800.0))
+            self.assertEqual(fake.lock_calls, [(False, False)])
+            self.assertEqual(notes, [])
+        finally:
+            mgr.shutdown()
 
 
 if __name__ == "__main__":

@@ -157,6 +157,8 @@ _VALID_DASHBOARD_TABS = (
     "focus",
     "proximity",
     "proximityAdv",
+    "proximity_adv",
+    "ble_advanced",
     "sensing",
     "display",
     "guard",

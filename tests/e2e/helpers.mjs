@@ -6,6 +6,43 @@ export const VIEWPORTS = {
   COMPACT: { width: 760, height: 620, deviceScaleFactor: 2 },
 };
 
+export const DASHBOARD_TABS = ["lighting", "rhythm", "devices", "proximity", "settings"];
+
+export const SECONDARY_MENU_IDS = [
+  "focusSecMenu",
+  "breakSecMenu",
+  "rhythmStagesDetails",
+  "mijiaDiagMenu",
+  "advRulesMenu",
+  "curveSection",
+  "bleBackupMenu",
+  "bleMoreActionsMenu",
+  "bleAuthCard",
+  "bleDiagDetails",
+  "bleAdvTimingMenu",
+];
+
+export const PRUNED_UI_IDS = [
+  "navBtnProximityAdv",
+  "tab-proximityAdv",
+  "bleUnlockModeSeg",
+  "bleLockMethodSeg",
+  "bleScanMinChips",
+  "bleNotifyLockSwitch",
+  "bleAwayLockGuardSwitch",
+  "bleAwayLockGuardIntervalChips",
+  "bleEventScriptSwitch",
+  "lampModeDetails",
+  "lampModeGrid",
+  "displayGammaSwitch",
+  "displayBrightSlider",
+  "displayAutoSwitch",
+  "displayRestoreBtn",
+  "breakNaturalResetChips",
+  "cueGlowCard",
+  "systemStatusPills",
+];
+
 export const INCLUDE_M1 =
   process.env.E2E_INCLUDE_M1 === "1" || process.env.E2E_STRICT_M1 === "1";
 
@@ -84,7 +121,7 @@ export async function openPopover(
 }
 
 export async function ensureDetailsOpenFor(page, selector) {
-  return page.evaluate(`(() => {
+  return page.evaluate(`(async () => {
     const el = document.querySelector(${JSON.stringify(selector)});
     if (!el) return { found: false, opened: 0 };
     let cur = el.closest("details");
@@ -95,6 +132,9 @@ export async function ensureDetailsOpenFor(page, selector) {
         opened += 1;
       }
       cur = cur.parentElement ? cur.parentElement.closest("details") : null;
+    }
+    if (opened > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
     }
     return { found: true, opened };
   })()`);
@@ -137,7 +177,8 @@ export async function assertNoTextClipping(page, label = "view") {
       ".seg-btn",
       ".rule-title",
       ".card-title",
-      ".nested-summary",
+      ".sec-menu-title",
+      ...(window.innerWidth >= 820 ? [".sec-menu-meta"] : []),
       "h1",
     ];
     const problems = [];
@@ -262,6 +303,7 @@ export async function assertI18nIntegrity(page, expectedLang, label = "view") {
       { sel: "#bleSelectedName", allowFixtures: true },
       { sel: "#popGuardSub", allowFixtures: true },
       { sel: ".light-group-card", allowFixtures: true },
+      { sel: ".sec-menu-meta", allowFixtures: true },
     ];
     for (const spec of dynamicSpecs) {
       for (const el of document.querySelectorAll(spec.sel)) {
@@ -317,11 +359,12 @@ export async function assertPopoverIntegrity(page, label = "popover") {
     const glow = document.getElementById("popLampCard");
     const guard = document.getElementById("popGuardCard");
     const upd = document.getElementById("popUpdateBar");
+    const footBtn = document.getElementById("footDashBtn");
     const menu = document.getElementById("popMoreMenu");
     return {
       iw,
       ih,
-      noLegacyFooter: !document.querySelector(".pop-footer") && !document.getElementById("footDashBtn"),
+      noLegacyFooter: !document.querySelector(".pop-footer"),
       noLegacyFocusCard: !document.getElementById("popFocusCard"),
       brand: brand ? pick(brand.getBoundingClientRect()) : null,
       moreBtn: moreBtn ? pick(moreBtn.getBoundingClientRect()) : null,
@@ -330,12 +373,13 @@ export async function assertPopoverIntegrity(page, label = "popover") {
       glowBg: glow ? getComputedStyle(glow).backgroundImage : "",
       guardBg: guard ? getComputedStyle(guard).backgroundImage : "",
       upd: upd && !upd.hidden ? pick(upd.getBoundingClientRect()) : null,
+      footBtn: footBtn && !footBtn.hidden ? pick(footBtn.getBoundingClientRect()) : null,
       mr: menu && !menu.hidden ? pick(menu.getBoundingClientRect()) : null,
     };
   })()`);
-  assert.equal(info.noLegacyFooter, true, `Unexpected legacy .pop-footer/#footDashBtn on ${label}`);
+  assert.equal(info.noLegacyFooter, true, `Unexpected legacy .pop-footer on ${label}`);
   assert.equal(info.noLegacyFocusCard, true, `Unexpected legacy #popFocusCard on ${label}`);
-  assert.ok(info.brand && info.moreBtn && info.glow && info.guard, `Missing header or gradient cards on ${label}`);
+  assert.ok(info.brand && info.moreBtn && info.glow && info.guard && info.footBtn, `Missing header, gradient cards, or #footDashBtn on ${label}`);
   assert.ok(info.glowBg.includes("linear-gradient"), `Expected #popLampCard linear-gradient on ${label}, got ${info.glowBg}`);
   assert.ok(info.guardBg.includes("linear-gradient"), `Expected #popGuardCard linear-gradient on ${label}, got ${info.guardBg}`);
   for (const [name, r] of [
@@ -360,6 +404,16 @@ export async function assertPopoverIntegrity(page, label = "popover") {
       `#popUpdateBar outside viewport on ${label}: ${JSON.stringify(info.upd)} iw=${info.iw} ih=${info.ih}`,
     );
   }
+  const aboveFootBottom = info.upd ? info.upd.bottom : info.guard.bottom;
+  assert.ok(
+    info.footBtn.width >= 240 &&
+      info.footBtn.height >= 28 &&
+      info.footBtn.top >= aboveFootBottom - 1 &&
+      info.footBtn.left >= 0 &&
+      info.footBtn.right <= info.iw + 1 &&
+      info.footBtn.bottom <= info.ih + 2,
+    `#footDashBtn out of bounds on ${label}: ${JSON.stringify(info.footBtn)} above=${aboveFootBottom} iw=${info.iw} ih=${info.ih}`,
+  );
   if (info.mr) {
     assert.ok(
       info.mr.top >= 0 && info.mr.left >= 0 && info.mr.right <= info.iw + 1 && info.mr.bottom <= info.ih + 1,

@@ -89,7 +89,7 @@ describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..44, T2-
     const { status, data } = await server.apiGet("/api/state");
     assert.equal(status, 200);
     assert.equal(data.ok, true);
-    assert.equal(data.version, "2.0.0");
+    assert.equal(data.version, "2.1.0");
     for (const key of [
       "app_name",
       "version",
@@ -111,7 +111,7 @@ describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..44, T2-
       assert.ok(key in data, `/api/state missing key: ${key}`);
     }
     assert.equal(data.update.state, "idle");
-    assert.equal(data.update.current_version, "2.0.0");
+    assert.equal(data.update.current_version, "2.1.0");
     assert.equal(data.update.can_install, false);
     assert.ok(Array.isArray(data.rhythm.curve) && data.rhythm.curve.length >= 13);
   });
@@ -187,14 +187,14 @@ describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..44, T2-
     assert.equal(earlyInstall.data.ok, false);
     assert.equal(earlyInstall.data.error_code, "not_ready");
 
-    // 3. Disable auto_update_enabled, configure 2.1.0 -> check stops at 'available', download moves to 'ready', install moves to 'installing'
+    // 3. Disable auto_update_enabled, configure 2.2.0 -> check stops at 'available', download moves to 'ready', install moves to 'installing'
     const cfg = await server.apiPost("/api/config", { auto_update_enabled: false });
     assert.equal(cfg.data.ok, true);
     assert.equal(cfg.data.state.auto_update_enabled, false);
 
     await server.testSetState({
       mock_latest_release: {
-        version: "2.1.0",
+        version: "2.2.0",
         release_notes: "- Dual-module split UI\n- Signed background update",
         can_install: true,
       },
@@ -202,7 +202,7 @@ describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..44, T2-
     const avail = await server.apiPost("/api/action", { action: "update_check" });
     assert.equal(avail.data.ok, true);
     assert.equal(avail.data.update.state, "available");
-    assert.equal(avail.data.update.latest_version, "2.1.0");
+    assert.equal(avail.data.update.latest_version, "2.2.0");
     assert.equal(avail.data.update.can_install, false);
 
     const ready = await server.apiPost("/api/action", { action: "update_download" });
