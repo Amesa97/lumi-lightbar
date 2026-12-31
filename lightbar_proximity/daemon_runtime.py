@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 class DaemonRuntime:
     """封装菜单栏守护进程的后台逻辑与状态锁边界，所有热补丁依赖通过 env 动态解析。"""
 
+    _WEDGE_NOTIFY_COOLDOWN_SEC: float = 6 * 3600.0
+
     def __init__(self, state: LockedState, env: Any) -> None:
         self.state = state
         self.env = env
@@ -39,6 +41,9 @@ class DaemonRuntime:
         self.als_reader = state["als_reader"]
         self.display_controller = state["display_controller"]
         self.wellness = state["wellness"]
+
+        self._wedge_notify_episode_sent: bool = False
+        self._last_wedge_notify_ts: float = -1e9
 
         self._ui_refresh_lock = threading.Lock()
         self._ui_refresh_state: dict[str, Any] = {"pending": False, "last_ts": 0.0}
@@ -427,6 +432,8 @@ class DaemonRuntime:
             self.state["device_online"] = None
             self.state["lan_rpc_unresponsive"] = False
             self.state["unconfirmed_power"] = None
+            self._wedge_notify_episode_sent = False
+            self._last_wedge_notify_ts = -1e9
             self.state["last_online_time"] = None
             self.state["last_known_color_temp"] = None
             self.state["last_known_mode"] = None
@@ -452,7 +459,8 @@ class DaemonRuntime:
         with self.lock:
             gen = int(self.state.get("lan_retry_gen") or 0)
         timer_box: dict[str, Any] = {}
-        wait_s = float(delay_sec) if delay_sec is not None else (2.5 if attempt <= 1 else 3.5)
+        default_delay = 2.5 if attempt <= 1 else (3.5 if attempt == 2 else 5.0)
+        wait_s = float(delay_sec) if delay_sec is not None else default_delay
 
         def _fire() -> None:
             with self.lock:
@@ -501,6 +509,7 @@ class DaemonRuntime:
     def mark_away_from_lan(self) -> None:
         with self.lock:
             self.state["away_from_lan"] = True
+            self.state["lan_rpc_unresponsive"] = False
             self.engine.mark_away_from_lan()
         self.wellness.cue.abort_on_system_off()
         self.cancel_group_ct_pushes()
@@ -511,20 +520,66 @@ class DaemonRuntime:
             self.state["device_online"] = True
             self.state["lan_rpc_unresponsive"] = False
             self.state["unconfirmed_power"] = None
+            self._wedge_notify_episode_sent = False
+            self._last_wedge_notify_ts = -1e9
             self.state["last_online_time"] = datetime.now().strftime("%H:%M")
             if via_lan:
                 self.state["away_from_lan"] = False
                 if route_ip:
                     self.state["last_lan_route_ip"] = route_ip
 
+    def _notify_primary_rpc_wedged(self, cur_cfg: Any) -> None:
+        delegate = self.state.get("delegate")
+        if delegate is None:
+            return
+        raw_lang = getattr(cur_cfg, "language", "auto") if cur_cfg is not None else "auto"
+        lang = self.env.resolve_language(raw_lang)
+        dev_name = ""
+        if cur_cfg is not None:
+            dev_name = self.env.redact_ip_text(
+                str(getattr(cur_cfg, "device_name", "") or getattr(cur_cfg, "model", "") or "").strip(),
+                lang=lang,
+            )
+        subtitle = self._tr(
+            lang,
+            f"{dev_name} 控制无响应" if dev_name else "主灯具控制无响应",
+            f"{dev_name} Unresponsive" if dev_name else "Primary Lamp Unresponsive",
+        )
+        body = self._tr(
+            lang,
+            "灯具局域网心跳在线但固件控制通道无响应，请拔掉灯具电源约 10 秒后重新插回即可恢复。",
+            "Lamp is answering LAN heartbeats, but its firmware control channel is unresponsive. Unplug power for ~10s and plug back in to restore.",
+        )
+        self.env.AppHelper.callAfter(delegate._deliver_user_notification, subtitle, body)
+
     def mark_device_offline(self, rpc_unresponsive: Optional[bool] = None) -> None:
+        should_notify = False
+        cur_cfg = None
         with self.lock:
+            prev_unresp = bool(self.state.get("lan_rpc_unresponsive"))
             was_offline = self.state.get("device_online") is False
             self.state["device_online"] = False
             if rpc_unresponsive is not None:
                 self.state["lan_rpc_unresponsive"] = bool(rpc_unresponsive)
+            now_mono = time.monotonic()
             if not was_offline:
-                self.state["last_lan_recheck_ts"] = time.monotonic()
+                self.state["last_lan_recheck_ts"] = now_mono
+            cur_unresp = bool(self.state.get("lan_rpc_unresponsive"))
+            if (
+                not prev_unresp
+                and cur_unresp
+                and self.state.get("delegate") is not None
+                and (
+                    not self._wedge_notify_episode_sent
+                    or (now_mono - self._last_wedge_notify_ts) >= self._WEDGE_NOTIFY_COOLDOWN_SEC
+                )
+            ):
+                self._wedge_notify_episode_sent = True
+                self._last_wedge_notify_ts = now_mono
+                cur_cfg = self.state.get("config")
+                should_notify = True
+        if should_notify:
+            self._notify_primary_rpc_wedged(cur_cfg)
 
     def primary_lan_uptime(self, cur_cfg: Any) -> Optional[int]:
         did_text = str(cur_cfg.did or "")
@@ -538,18 +593,28 @@ class DaemonRuntime:
             return int(val)
         return None
 
-    def detect_primary_rpc_wedged(self, cur_cfg: Any) -> bool:
+    def detect_primary_rpc_wedged(
+        self, cur_cfg: Any, exc: Optional[BaseException] = None
+    ) -> bool:
+        if exc is not None and isinstance(exc, self.env.LanUnreachableError):
+            return False
+        if exc is not None:
+            hb_flag = getattr(exc, "lan_heartbeat_seen", None)
+            if hb_flag is True:
+                return True
+            if hb_flag is False:
+                return False
         did_text = str(cur_cfg.did or "")
         if not did_text.isdigit():
             return False
         checker = getattr(getattr(self.controller, "lan_client", None), "was_recently_seen_on_lan", None)
         if not callable(checker):
             return False
-        return checker(int(did_text), within_sec=15.0) is True
+        return checker(int(did_text), within_sec=45.0) is True
 
     def handle_primary_rpc_failure(self, cur_cfg: Any, exc: Exception, result_box: Any) -> None:
-        wedged = self.detect_primary_rpc_wedged(cur_cfg)
-        self.mark_device_offline(rpc_unresponsive=True if wedged else None)
+        wedged = self.detect_primary_rpc_wedged(cur_cfg, exc=exc)
+        self.mark_device_offline(rpc_unresponsive=wedged)
         uptime = self.primary_lan_uptime(cur_cfg) if wedged else None
         if isinstance(result_box, dict):
             lang = self.env.resolve_language(cur_cfg.language)
@@ -757,7 +822,10 @@ class DaemonRuntime:
                 or self.state.get("away_from_lan")
                 or self.engine.return_unlock_required
                 or self.state.get("system_asleep")
+                or self.state.get("lan_rpc_unresponsive")
+                or self.state.get("device_online") is False
             ):
+                self.wellness.cue._queue.clear()
                 return False
         allow_cloud = not cur_cfg.auto_lan_only
         any_executed = False
@@ -806,10 +874,21 @@ class DaemonRuntime:
                             self.state["last_known_color_temp"] = int(cmd.color_temp)
                     any_executed = True
             except self.env.LanUnreachableError:
-                self.mark_device_offline()
+                self.mark_device_offline(rpc_unresponsive=False)
                 self.mark_away_from_lan()
+                self.wellness.cue._queue.clear()
+                break
             except Exception as exc:
-                logger.debug("执行轻柔灯效/节律指令未成功（已忽略）: %s", self.env.redact_ip_text(str(exc)))
+                rpc_wedged = self.detect_primary_rpc_wedged(cur_cfg, exc=exc)
+                self.mark_device_offline(rpc_unresponsive=rpc_wedged)
+                self.wellness.cue._queue.clear()
+                logger.debug(
+                    "执行轻柔灯效/节律指令未成功，已标记离线 (wedged=%s): %s",
+                    rpc_wedged,
+                    self.env.redact_ip_text(str(exc)),
+                )
+                self.schedule_ui_refresh()
+                break
         return any_executed
 
     def current_ble_presence_flags(self) -> tuple[bool, bool]:
@@ -876,6 +955,10 @@ class DaemonRuntime:
                 or self.state.get("away_from_lan")
                 or self.engine.return_unlock_required
             )
+            lamp_hardware_unavailable = bool(
+                self.state.get("lan_rpc_unresponsive")
+                or self.state.get("device_online") is False
+            )
             last_remote_ts = self.state["last_remote_check_ts"]
         if lighting_suspended and self.wellness.cue.hold_active:
             self.wellness.cue.abort_on_system_off()
@@ -915,7 +998,13 @@ class DaemonRuntime:
             cur_brightness=snap_bright,
             cur_ct=snap_ct,
         )
-        executed = False if lighting_suspended else self.execute_wellness_commands(cmds, cur_cfg)
+        if lamp_hardware_unavailable:
+            self.wellness.cue._queue.clear()
+        executed = (
+            False
+            if (lighting_suspended or lamp_hardware_unavailable)
+            else self.execute_wellness_commands(cmds, cur_cfg)
+        )
         next_phase = (
             self.wellness.focus_engine.state,
             self.wellness.break_engine.phase,
@@ -1060,7 +1149,7 @@ class DaemonRuntime:
                 "warning": group_summary["error"] if group_summary else None,
             }
         except self.env.LanUnreachableError as exc:
-            self.mark_device_offline()
+            self.mark_device_offline(rpc_unresponsive=False)
             self.mark_away_from_lan()
             with self.lock:
                 if not decision and was_known_on and event not in manual_events:
@@ -1095,7 +1184,24 @@ class DaemonRuntime:
             return {"ok": True, "skipped": True, "reason": "away_from_lan"}
         except Exception as exc:
             err_text = self.env.redact_ip_text(str(exc), lang=lang)
-            rpc_wedged = self.detect_primary_rpc_wedged(cur_cfg)
+            rpc_wedged = self.detect_primary_rpc_wedged(cur_cfg, exc=exc)
+            partial_group_res = getattr(exc, "group_results", None)
+            if isinstance(partial_group_res, list):
+                group_summary = self.controller.summarize_group_results(
+                    partial_group_res, decision, cur_cfg.language
+                )
+                with self.lock:
+                    self.state["last_group_power"] = group_summary["power_on"]
+                    self.state["group_error"] = group_summary["error"] or ""
+                if decision and any(
+                    isinstance(r, dict) and r.get("ok") for r in partial_group_res
+                ):
+                    self.push_ct_after_group_power_on(
+                        cur_cfg,
+                        target_ct,
+                        reason=f"power_on:{event}",
+                        allow_cloud=True,
+                    )
             if rpc_wedged:
                 # 灯具刚回应了局域网心跳，但加密指令（及云端）都没有回执：
                 # 实测这种状态下灯具往往已经执行了指令（如早上靠近后灯其实亮了），只是无法回报。
@@ -1142,7 +1248,7 @@ class DaemonRuntime:
                     "lan_rpc_unresponsive": True,
                     "lan_uptime_seconds": self.primary_lan_uptime(cur_cfg),
                 }
-            self.mark_device_offline()
+            self.mark_device_offline(rpc_unresponsive=False)
             with self.lock:
                 self.engine.last_event_summary = f"控制失败: {err_text}"
             logger.error("控制挂灯失败: %s", exc)
@@ -1201,6 +1307,15 @@ class DaemonRuntime:
                         else (False if event == "lid_opened" else polled_clamshell)
                     )
                 )
+                unconf = self.state.get("unconfirmed_power")
+                unconf_power = (
+                    unconf.get("power")
+                    if isinstance(unconf, dict) and isinstance(unconf.get("power"), bool)
+                    else None
+                )
+                eff_fallback_power = (
+                    latest_decision if isinstance(latest_decision, bool) else unconf_power
+                )
                 decision = self.engine.handle_event(
                     event=event,
                     rssi=rssi,
@@ -1211,6 +1326,7 @@ class DaemonRuntime:
                     ble_nearby=ble_nearby_now,
                     ble_away_confirmed=ble_away_now,
                     clamshell_closed=task_clamshell,
+                    fallback_power=eff_fallback_power,
                 )
                 self.state["last_event_time"] = datetime.now().strftime("%H:%M:%S")
                 logger.info(
@@ -1414,18 +1530,22 @@ class DaemonRuntime:
         if cur_cfg.did:
             full = self.controller.get_full_state(cur_cfg, allow_cloud=not cur_cfg.auto_lan_only)
             online = bool(full.get("online") or full.get("cloud_online"))
+            if not online and found_ip:
+                full = self.controller.get_full_state(
+                    cur_cfg, allow_cloud=not cur_cfg.auto_lan_only
+                )
+                online = bool(full.get("online") or full.get("cloud_online"))
             mark_away = False
-            with self.lock:
-                self.state["device_online"] = online
-                self.state["lan_rpc_unresponsive"] = bool(found_ip and not online)
             if online:
                 self.mark_device_online(via_lan=bool(full.get("online")))
-            elif cur_cfg.auto_lan_only and not found_ip:
-                with self.lock:
-                    if self.engine.screen_locked or self.engine.clamshell_closed:
-                        mark_away = True
-                    else:
-                        self.state["away_from_lan"] = True
+            else:
+                self.mark_device_offline(rpc_unresponsive=bool(found_ip))
+                if cur_cfg.auto_lan_only and not found_ip:
+                    with self.lock:
+                        if self.engine.screen_locked or self.engine.clamshell_closed:
+                            mark_away = True
+                        else:
+                            self.state["away_from_lan"] = True
             if mark_away:
                 self.mark_away_from_lan()
 
@@ -1660,7 +1780,7 @@ class DaemonRuntime:
                     )
                     self.schedule_ui_refresh()
                 except self.env.LanUnreachableError:
-                    self.mark_device_offline()
+                    self.mark_device_offline(rpc_unresponsive=False)
                     self.mark_away_from_lan()
                     with self.lock:
                         self.engine.last_known_power = None
@@ -1668,9 +1788,9 @@ class DaemonRuntime:
                     self.schedule_ui_refresh()
                 except Exception as exc:
                     logger.warning("自动调光失败: %s", exc)
-                    if self.detect_primary_rpc_wedged(cur_cfg):
-                        self.mark_device_offline(rpc_unresponsive=True)
-                        self.schedule_ui_refresh()
+                    wedged = self.detect_primary_rpc_wedged(cur_cfg, exc=exc)
+                    self.mark_device_offline(rpc_unresponsive=wedged)
+                    self.schedule_ui_refresh()
 
         if need_display:
             self.sync_display_to_ambient(cur_cfg, raw_lux, force=False)

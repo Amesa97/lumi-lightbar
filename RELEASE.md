@@ -1,3 +1,7 @@
+# Lumi 2.1.2
+
+Lamp resilience & recovery release hardening Lumi against multi-day monitor-lightbar firmware RPC deadlocks, DHCP IP changes, and slow post-wake Wi-Fi association: **synced secondary desk lamps (`set_power_with_group`) now turn on reliably even when the primary lightbar is RPC-wedged** once `UDP 54321` Hello verifies home-desk LAN presence (while preserving away-from-home safety when no Hello is received); **exception-tagged `lan_heartbeat_seen` propagation (`45s` window), a `45s` per-DID Xiaomi Cloud offline negative cache** (cleared immediately on manual `lan_scan` / `sync_state` / `probe_lan` or LAN RPC recovery, keeping background worker latency `< 1s` instead of `5–19s`), and a **throttled one-time macOS power-cycle notification** on `lan_rpc_unresponsive` onset; **Wellness / Break / Rhythm hardware cue skipping** while `device_online is False` or `lan_rpc_unresponsive` is `True` (keeping timers running normally); **primary-lamp DHCP IP auto-rediscovery parity** across Cloud `localip` validation and 2-attempt UDP broadcast fallback in `probe_lan` / `_execute_lan_props` / `get_full_state`; and **post-wake `clear_lan_unreachable_backoff`, 3-attempt `lan_wake_retry` (`2.5s + 3.5s + 5.0s`), unlocked `lan_scan` `return_unlock_required` unlatching, Popover banner parity, and bidirectional blind `manual_toggle`**. See [CHANGELOG.md](CHANGELOG.md).
+
 # Lumi 2.1.1
 
 Patch release fixing **English `#moduleSeg` (`Light` / `Presence`) 50/50 CSS Grid thumb containment** (`grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)` with `min-width: 0` so `"● Presence"` stays symmetrically centered inside `.module-seg-thumb`), widening the **Desktop Console sidebar to a clean single-line `200px` track** (eliminating English wrapping across `Focus & Rhythm`, `Lamps & Display`, `Running in background`, `.foot-ver-row`, `.sec-menu-title` summaries, and Popover `#popMoreMenu` items while preserving `760×620` compact balance), aligning the **3-column dimming curve sliders** (`Min-Bright Lux` + `.three-col-sliders { align-items: end }`), and adding **geometric `getBoundingClientRect()` E2E containment regression checks** (`assertModuleSegContainment` in `tests/e2e/tier3_matrix.test.mjs`). See [CHANGELOG.md](CHANGELOG.md).
@@ -80,7 +84,7 @@ Standalone native Bluetooth proximity & Mac lock/unlock (`Proximity & Unlock` / 
 
 ## Quick Setup for Proximity & Unlock
 
-1. Install and launch **`Lumi.app` (`2.1.1`)**.
+1. Install and launch **`Lumi.app` (`2.1.2`)**.
 2. Open Lumi Console → **随身 (`Presence`)**:
    - Choose your iPhone, Apple Watch, or BLE device directly from the **Primary Device (`主设备`)** dropdown menu (nearby devices are scanned automatically and sorted strongest-signal first; expand **Backup Device** if you carry both a phone and a watch).
    - Enable any combination of **Wake Display (`靠近时唤醒屏幕`)**, **Auto-Unlock (`靠近时自动解锁`)**, **Auto-Lock (`离开时自动锁屏`)**, and **Desk Light Sync (`靠近开灯，离开关灯`)** (plus **Turn Off Display After Lock** or **Pause Media** under *More Lock Actions*).
@@ -131,7 +135,7 @@ python3.11 -m venv .build-venv
 LIGHTBAR_TARGET_ARCH=arm64 LIGHTBAR_BUILD_PYTHON="$PWD/.build-venv/bin/python" bash scripts/package_release.sh
 ```
 
-Output artifact is written to `dist/Lumi-2.1.1-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
+Output artifact is written to `dist/Lumi-2.1.2-arm64.dmg` (containing `Lumi.app` with built-in `liblumi_ble.dylib`). For public distribution, set `LIGHTBAR_SIGN_IDENTITY` (Developer ID Application) and `LIGHTBAR_NOTARY_PROFILE` (keychain profile for `xcrun notarytool`).
 
 ### macOS Gatekeeper Note (Unnotarized Community Builds) / 首次打开与 Gatekeeper 说明
 

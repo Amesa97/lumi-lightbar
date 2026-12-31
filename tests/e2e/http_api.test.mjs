@@ -89,7 +89,7 @@ describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..44, T2-
     const { status, data } = await server.apiGet("/api/state");
     assert.equal(status, 200);
     assert.equal(data.ok, true);
-    assert.equal(data.version, "2.1.1");
+    assert.equal(data.version, "2.1.2");
     for (const key of [
       "app_name",
       "version",
@@ -111,7 +111,7 @@ describe("REQ-8: DashboardHTTPServer HTTP API, Auth & Validation (T1-39..44, T2-
       assert.ok(key in data, `/api/state missing key: ${key}`);
     }
     assert.equal(data.update.state, "idle");
-    assert.equal(data.update.current_version, "2.1.1");
+    assert.equal(data.update.current_version, "2.1.2");
     assert.equal(data.update.can_install, false);
     assert.ok(Array.isArray(data.rhythm.curve) && data.rhythm.curve.length >= 13);
   });

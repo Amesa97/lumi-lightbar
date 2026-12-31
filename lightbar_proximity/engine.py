@@ -99,6 +99,28 @@ class ProximityEngine:
             label = f"{label} ({rssi} dBm)"
         return f"{action_text} · {label}"
 
+    def manual_toggle(
+        self,
+        rssi: Optional[int] = None,
+        now: Optional[float] = None,
+        fallback_power: Optional[bool] = None,
+    ) -> bool:
+        """手动切换开关灯；当 last_known_power 未知（如固件未回执盲控）时采用 fallback_power 推导翻转方向。"""
+        base_power = (
+            self.last_known_power
+            if isinstance(self.last_known_power, bool)
+            else (fallback_power if isinstance(fallback_power, bool) else False)
+        )
+        target = not base_power
+        self.resume_after_lock = False
+        if not target:
+            self._locked_at = None
+        self.manual_off_suppressed = not target
+        self.reset_ambient_dark_streak()
+        action_text = "请求开灯" if target else "请求关灯"
+        self.last_event_summary = self._format_summary(action_text, "manual_toggle", rssi)
+        return target
+
     def handle_event(
         self,
         event: str,
@@ -111,6 +133,7 @@ class ProximityEngine:
         ble_nearby: bool = False,
         ble_away_confirmed: bool = False,
         clamshell_closed: Optional[bool] = None,
+        fallback_power: Optional[bool] = None,
     ) -> Optional[bool]:
         """根据输入事件决定目标开关动作：True 开灯，False 关灯，None 不动作。
 
@@ -139,15 +162,10 @@ class ProximityEngine:
             self.last_event_summary = self._format_summary("请求关灯", event, rssi)
             return False
         if event == "manual_toggle":
-            target = not bool(self.last_known_power)
-            self.resume_after_lock = False
-            if not target:
-                self._locked_at = None
-            self.manual_off_suppressed = not target
-            self.reset_ambient_dark_streak()
-            action_text = "请求开灯" if target else "请求关灯"
-            self.last_event_summary = self._format_summary(action_text, event, rssi)
-            return target
+            eff_fallback = (
+                fallback_power if isinstance(fallback_power, bool) else pending_power
+            )
+            return self.manual_toggle(rssi=rssi, now=ts, fallback_power=eff_fallback)
 
         desired: Optional[bool] = None
 

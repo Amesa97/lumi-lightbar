@@ -1294,7 +1294,7 @@ describe(
         await dash.waitFor('document.getElementById("tab-settings").classList.contains("active")');
         assert.equal(
           await dash.evaluate(`document.getElementById("aboutVersionTag").textContent.trim()`),
-          "v2.1.1",
+          "v2.1.2",
         );
 
         // Toggle #autoUpdateSwitch off so manual check stops at 'available' first

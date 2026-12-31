@@ -276,6 +276,15 @@ class LocalMiIOClient:
                 except (TypeError, ValueError):
                     pass
 
+    def forget_device_seen(self, did: int | str) -> None:
+        """当单播与广播握手均确认目标设备未响应时，清除过期的局域网近期在线标记。"""
+        try:
+            did_int = int(did)
+        except (TypeError, ValueError):
+            return
+        with self._lock:
+            self._last_device_seen_mono.pop(did_int, None)
+
     def get_last_device_uptime(self, did: int | str, within_sec: float = 120.0) -> Optional[int]:
         """返回近期握手或广播中观测到的设备运行时长（秒），超时未见则视为未知。"""
         try:

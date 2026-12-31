@@ -190,6 +190,8 @@ class MijiaLightController:
         self._last_member_discover_fail_ts: dict[str, float] = {}
         self._lan_rpc_backoff_until: float = -999.0
         self._lan_unreachable_until: float = -1e9
+        self._cloud_offline_until: dict[str, float] = {}
+        self._cloud_offline_raw_ts: dict[str, float] = {}
         self._cached_raw_devices: dict[str, dict] = {}
         self._last_raw_devices_ts: float = -999.0
         self._cached_room_map: dict[str, str] = {}
@@ -239,10 +241,60 @@ class MijiaLightController:
             self._last_lan_discover_fail_ts = -999.0
             self._last_member_discover_fail_ts.clear()
             self._lan_unreachable_until = -1e9
+            self._cloud_offline_until.clear()
+            self._cloud_offline_raw_ts.clear()
             self._cached_raw_devices.clear()
             self._last_raw_devices_ts = -999.0
             self._cached_room_map.clear()
             self._confirmed_miot_dids.clear()
+
+    def mark_cloud_device_offline(self, did: Optional[str], ttl: float = 45.0) -> None:
+        """记录米家云端已明确报告离线的设备（短期负缓存，避免自动事件重复卡在云端重试）。"""
+        did_s = str(did or "").strip()
+        if not did_s:
+            return
+        with self._lock:
+            self._cloud_offline_until[did_s] = time.monotonic() + max(0.0, float(ttl))
+            self._cloud_offline_raw_ts[did_s] = self._last_raw_devices_ts
+
+    def clear_cloud_offline_cache(self, did: Optional[str] = None) -> None:
+        """清除云端离线短期负缓存（在手动探测/同步状态或局域网 RPC 恢复响应时立即调用）。"""
+        with self._lock:
+            if did is None:
+                self._cloud_offline_until.clear()
+                self._cloud_offline_raw_ts.clear()
+                for dev in self._cached_raw_devices.values():
+                    if isinstance(dev, dict) and dev.get("isOnline") is False:
+                        dev.pop("isOnline", None)
+            else:
+                did_s = str(did).strip()
+                if did_s:
+                    self._cloud_offline_until.pop(did_s, None)
+                    self._cloud_offline_raw_ts.pop(did_s, None)
+                    cached_dev = self._cached_raw_devices.get(did_s)
+                    if isinstance(cached_dev, dict) and cached_dev.get("isOnline") is False:
+                        cached_dev.pop("isOnline", None)
+
+    def is_cloud_offline_cached(self, did: Optional[str]) -> bool:
+        """判断指定设备是否仍在米家云端已确认离线的短期负缓存窗口内。"""
+        did_s = str(did or "").strip()
+        if not did_s:
+            return False
+        now = time.monotonic()
+        with self._lock:
+            until = self._cloud_offline_until.get(did_s)
+            if until is None:
+                return False
+            recorded_raw_ts = self._cloud_offline_raw_ts.get(did_s)
+            if recorded_raw_ts is not None and self._last_raw_devices_ts != recorded_raw_ts and self._last_raw_devices_ts <= 0:
+                self._cloud_offline_until.pop(did_s, None)
+                self._cloud_offline_raw_ts.pop(did_s, None)
+                return False
+            if now < until:
+                return True
+            self._cloud_offline_until.pop(did_s, None)
+            self._cloud_offline_raw_ts.pop(did_s, None)
+            return False
 
     def clear_lan_unreachable_backoff(self) -> None:
         """清除短暂局域网不可达负缓存，确保回家/解锁后立即执行新鲜局域网探测。"""
@@ -426,7 +478,13 @@ class MijiaLightController:
             for item in devices:
                 did = item.get("did")
                 if did:
-                    self._cached_raw_devices[str(did)] = dict(item)
+                    did_s = str(did)
+                    self._cached_raw_devices[did_s] = dict(item)
+                    if "isOnline" in item:
+                        if bool(item.get("isOnline")):
+                            self.clear_cloud_offline_cache(did_s)
+                        else:
+                            self.mark_cloud_device_offline(did_s)
             if devices:
                 self._last_raw_devices_ts = time.monotonic()
 
@@ -830,6 +888,7 @@ class MijiaLightController:
             self._last_lan_discover_fail_ts = -999.0
             self._lan_rpc_backoff_until = -999.0
             self._lan_unreachable_until = -1e9
+            self.clear_cloud_offline_cache()
         cfg.did = dev.get("did")
         cfg.device_name = dev.get("name") or dev.get("model") or cfg.did
         cfg.model = dev.get("model")
@@ -1183,7 +1242,7 @@ class MijiaLightController:
             return False
         devices = self.list_lights(include_all=True)
         for dev in devices:
-            if dev.get("did") != cfg.did:
+            if str(dev.get("did") or "") != str(cfg.did):
                 continue
             changed = False
             token = dev.get("token")
@@ -1191,33 +1250,64 @@ class MijiaLightController:
                 cfg.token = token
                 changed = True
             local_ip = dev.get("localip")
-            if isinstance(local_ip, str) and local_ip.strip() and not cfg.local_ip:
-                cfg.local_ip = local_ip.strip()
-                changed = True
+            cloud_ip = local_ip.strip() if isinstance(local_ip, str) else ""
+            if cloud_ip and cloud_ip != (cfg.local_ip or ""):
+                should_update_ip = not cfg.local_ip
+                if not should_update_ip and bool(dev.get("isOnline")):
+                    old_ok = False
+                    try:
+                        dev_id, _ = self.lan_client.handshake(
+                            cfg.local_ip, port=cfg.lan_port, timeout=0.35
+                        )
+                        if not str(cfg.did).isdigit() or dev_id == int(cfg.did):
+                            old_ok = True
+                    except Exception:
+                        old_ok = False
+                    if not old_ok:
+                        should_update_ip = True
+                if should_update_ip:
+                    self._persist_member_local_ip(cfg, str(cfg.did), cloud_ip)
+                    self._last_lan_discover_fail_ts = -999.0
+                    self._lan_rpc_backoff_until = -999.0
+                    self._lan_unreachable_until = -1e9
+                    changed = True
             if changed:
                 save_config(cfg, path=self.config_path)
             return changed
         return False
 
     def _discover_and_record_ip(
-        self, target_did: int, port: int = 54321, timeout: float = 0.65
+        self,
+        target_did: int,
+        port: int = 54321,
+        timeout: float = 0.65,
+        attempts: int = 2,
     ) -> Optional[str]:
-        """广播发现目标设备，并同步登记最新局域网心跳时间和运行时长（uptime 秒）。"""
-        found = discover_device_ip(
-            target_did=target_did,
-            timeout=timeout,
-            port=port,
-        )
-        if target_did not in found:
-            return None
-        entry = found[target_did]
-        new_ip = entry[0] if isinstance(entry, (tuple, list)) else str(entry)
-        dev_ts = entry[1] if isinstance(entry, (tuple, list)) and len(entry) > 1 else None
-        self.lan_client.record_discovered_device(target_did, dev_ts)
-        return new_ip
+        """广播发现目标设备（默认最多 2 次防 UDP 丢包），并同步登记最新局域网心跳时间和运行时长（uptime 秒）。"""
+        tries = max(1, int(attempts))
+        for _ in range(tries):
+            found = discover_device_ip(
+                target_did=target_did,
+                timeout=timeout,
+                port=port,
+            )
+            if target_did in found:
+                entry = found[target_did]
+                new_ip = entry[0] if isinstance(entry, (tuple, list)) else str(entry)
+                dev_ts = entry[1] if isinstance(entry, (tuple, list)) and len(entry) > 1 else None
+                self.lan_client.record_discovered_device(target_did, dev_ts)
+                return new_ip
+        return None
 
-    def probe_lan(self, cfg: AppConfig, timeout: float = 0.8) -> Optional[str]:
+    def probe_lan(
+        self,
+        cfg: AppConfig,
+        timeout: float = 0.8,
+        clear_cloud_cache: bool = True,
+    ) -> Optional[str]:
         """探测局域网内主灯具实时 IP；若换了新 IP 则自动更新配置（返回 IP 仅内部使用）。"""
+        if clear_cloud_cache and cfg.did:
+            self.clear_cloud_offline_cache(str(cfg.did))
         if not cfg.did or not str(cfg.did).isdigit():
             return None
         target_did = int(cfg.did)
@@ -1235,19 +1325,17 @@ class MijiaLightController:
             except Exception as exc:
                 logger.debug("单播探测局域网灯具失败: %s", redact_ip_text(str(exc)))
 
-        new_ip = self._discover_and_record_ip(target_did, port=cfg.lan_port, timeout=timeout)
+        bcast_timeout = min(max(0.05, float(timeout)), 0.65)
+        new_ip = self._discover_and_record_ip(
+            target_did, port=cfg.lan_port, timeout=bcast_timeout, attempts=2
+        )
         if new_ip:
-            if cfg.local_ip != new_ip:
-                cfg.local_ip = new_ip
-                save_config(cfg, path=self.config_path)
-            with self._lock:
-                cached_dev = self._cached_raw_devices.get(str(target_did))
-                if isinstance(cached_dev, dict):
-                    cached_dev["localip"] = new_ip
+            self._persist_member_local_ip(cfg, str(target_did), new_ip)
             self._last_lan_discover_fail_ts = -999.0
             self._lan_rpc_backoff_until = -999.0
             self._lan_unreachable_until = -1e9
             return new_ip
+        self.lan_client.forget_device_seen(target_did)
         return None
 
     def auto_bind(self, cfg: AppConfig) -> AppConfig:
@@ -1408,11 +1496,7 @@ class MijiaLightController:
             last_fail = self._last_member_discover_fail_ts.get(did_s, -999.0)
         if (now - last_fail) < 20.0:
             return None
-        new_ip: Optional[str] = None
-        for _ in range(2):
-            new_ip = self._discover_and_record_ip(int(did_s), port=port, timeout=0.45)
-            if new_ip:
-                break
+        new_ip = self._discover_and_record_ip(int(did_s), port=port, timeout=0.45, attempts=2)
         if new_ip:
             with self._lock:
                 self._last_member_discover_fail_ts.pop(did_s, None)
@@ -1503,20 +1587,22 @@ class MijiaLightController:
                 try:
                     self._send_lan_props_at_ip(cfg.local_ip, token, cfg, props)
                     self._lan_rpc_backoff_until = -999.0
+                    self.clear_cloud_offline_cache(cfg.did)
                     return (True, None, False)
                 except MiIOHandshakeTimeoutError as exc:
                     lan_err = exc
                     logger.debug("局域网单播握手超时，尝试广播寻址: %s", redact_ip_text(str(exc)))
                     if (now - self._last_lan_discover_fail_ts) >= 20.0 and str(cfg.did).isdigit():
                         new_ip = self._discover_and_record_ip(
-                            int(cfg.did), port=cfg.lan_port, timeout=0.65
+                            int(cfg.did), port=cfg.lan_port, timeout=0.45, attempts=2
                         )
                         if new_ip:
+                            self._last_lan_discover_fail_ts = -999.0
                             if new_ip != cfg.local_ip:
-                                cfg.local_ip = new_ip
-                                save_config(cfg, path=self.config_path)
+                                self._persist_member_local_ip(cfg, str(cfg.did), new_ip)
                                 self._send_lan_props_at_ip(new_ip, token, cfg, props)
                                 self._lan_rpc_backoff_until = -999.0
+                                self.clear_cloud_offline_cache(cfg.did)
                                 return (True, None, False)
                             lan_err = RuntimeError(
                                 _c_tr(
@@ -1528,6 +1614,9 @@ class MijiaLightController:
                             should_backoff_lan = True
                         else:
                             self._last_lan_discover_fail_ts = time.monotonic()
+                            self.lan_client.forget_device_seen(int(cfg.did))
+                    elif str(cfg.did).isdigit():
+                        self.lan_client.forget_device_seen(int(cfg.did))
                 except MiIOTimeoutError as exc:
                     lan_err = exc
                     should_backoff_lan = True
@@ -1537,14 +1626,15 @@ class MijiaLightController:
                         and (now - self._last_lan_discover_fail_ts) >= 20.0
                     ):
                         new_ip = self._discover_and_record_ip(
-                            int(cfg.did), port=cfg.lan_port, timeout=0.65
+                            int(cfg.did), port=cfg.lan_port, timeout=0.45, attempts=2
                         )
                         if new_ip:
+                            self._last_lan_discover_fail_ts = -999.0
                             if new_ip != cfg.local_ip:
-                                cfg.local_ip = new_ip
-                                save_config(cfg, path=self.config_path)
+                                self._persist_member_local_ip(cfg, str(cfg.did), new_ip)
                                 self._send_lan_props_at_ip(new_ip, token, cfg, props)
                                 self._lan_rpc_backoff_until = -999.0
+                                self.clear_cloud_offline_cache(cfg.did)
                                 return (True, None, False)
                         else:
                             self._last_lan_discover_fail_ts = time.monotonic()
@@ -1556,14 +1646,15 @@ class MijiaLightController:
             else:
                 if (now - self._last_lan_discover_fail_ts) >= 20.0 and str(cfg.did).isdigit():
                     new_ip = self._discover_and_record_ip(
-                        int(cfg.did), port=cfg.lan_port, timeout=0.65
+                        int(cfg.did), port=cfg.lan_port, timeout=0.45, attempts=2
                     )
                     if new_ip:
-                        cfg.local_ip = new_ip
-                        save_config(cfg, path=self.config_path)
+                        self._last_lan_discover_fail_ts = -999.0
+                        self._persist_member_local_ip(cfg, str(cfg.did), new_ip)
                         try:
                             self._send_lan_props_at_ip(new_ip, token, cfg, props)
                             self._lan_rpc_backoff_until = -999.0
+                            self.clear_cloud_offline_cache(cfg.did)
                             return (True, None, False)
                         except Exception as exc:
                             lan_err = exc
@@ -1620,6 +1711,30 @@ class MijiaLightController:
             f"Mijia Cloud error: {redact_ip_text(str(res), lang=resolved_lang)}",
         )
 
+    def _raise_cached_cloud_offline(
+        self, lan_err: Optional[Exception], eff_lang: str
+    ) -> None:
+        offline_msg = _c_tr(
+            eff_lang,
+            "设备离线（请确认灯具已通电并连接网络）",
+            "Device offline (check lamp power and Wi-Fi)",
+        )
+        if lan_err is not None:
+            raise RuntimeError(
+                _c_tr(
+                    eff_lang,
+                    f"局域网未响应，云端返回: {offline_msg}",
+                    f"LAN unresponsive; cloud returned: {offline_msg}",
+                )
+            )
+        raise RuntimeError(
+            _c_tr(
+                eff_lang,
+                f"控制灯具失败: {offline_msg}",
+                f"Light control failed: {offline_msg}",
+            )
+        )
+
     def _set_cloud_prop(
         self,
         payload: dict,
@@ -1628,6 +1743,9 @@ class MijiaLightController:
         lang: Optional[str] = None,
     ) -> str:
         eff_lang = resolve_language(lang if lang is not None else getattr(self, "lang", "zh"))
+        did_s = str(payload.get("did") or "").strip() if isinstance(payload, dict) else ""
+        if did_s and self.is_cloud_offline_cached(did_s):
+            self._raise_cached_cloud_offline(lan_err, eff_lang)
         with self._lock:
             api = self._get_api()
             last_exc: Optional[Exception] = None
@@ -1635,13 +1753,20 @@ class MijiaLightController:
                 try:
                     res = api.set_devices_prop(payload)
                     if isinstance(res, dict) and res.get("code", 0) in (0, 1):
+                        if did_s:
+                            self.clear_cloud_offline_cache(did_s)
                         if should_backoff_lan:
                             self._lan_rpc_backoff_until = time.monotonic() + 30.0
                         return "cloud"
+                    if did_s and self._is_cloud_offline_error(res):
+                        self.mark_cloud_device_offline(did_s)
                     raise RuntimeError(self._format_cloud_error_response(res, lang=eff_lang))
                 except (APIError, LoginError, Exception) as exc:
                     last_exc = exc
-                    if attempt == 0 and not self._is_cloud_offline_error(exc):
+                    is_offline = self._is_cloud_offline_error(exc)
+                    if did_s and is_offline:
+                        self.mark_cloud_device_offline(did_s)
+                    if attempt == 0 and not is_offline:
                         logger.info("云端控制灯具失败，清除可用性缓存后重试一次: %s", redact_ip_text(str(exc)))
                         api._available_cache = None
                         api._available_cache_time = 0
@@ -1698,12 +1823,14 @@ class MijiaLightController:
             ok, lan_err, should_backoff_lan = self._execute_lan_props(cfg, props)
             if ok:
                 self._lan_unreachable_until = -1e9
+                self.clear_cloud_offline_cache(cfg.did)
                 return "lan"
             if lan_err is not None and allow_cloud:
                 logger.info("局域网控制未成功，回退米家云端: %s", redact_ip_text(str(lan_err)))
 
         lan_presence_verified = bool(
-            str(cfg.did or "").isdigit()
+            not isinstance(lan_err, MiIOHandshakeTimeoutError)
+            and str(cfg.did or "").isdigit()
             and self.lan_client.was_recently_seen_on_lan(int(cfg.did), within_sec=15.0)
         )
         # When auto_lan_only=True (allow_cloud=False), if the physical lamp with cfg.did
@@ -1719,6 +1846,16 @@ class MijiaLightController:
             )
 
         if not effective_allow_cloud:
+            if lan_presence_verified and lan_err is not None:
+                err = RuntimeError(
+                    _c_tr(
+                        lang,
+                        f"局域网直连失败({redact_ip_text(str(lan_err), lang=lang)})，且未登录米家云端",
+                        f"LAN control failed ({redact_ip_text(str(lan_err), lang=lang)}) and not signed in to Mijia Cloud",
+                    )
+                )
+                err.lan_heartbeat_seen = True  # type: ignore[attr-defined]
+                raise err from lan_err
             if should_try_lan:
                 self._lan_unreachable_until = time.monotonic() + 8.0
             detail = (
@@ -1740,16 +1877,29 @@ class MijiaLightController:
 
         if not has_creds:
             if lan_err is not None:
-                raise RuntimeError(
+                err = RuntimeError(
                     _c_tr(
                         lang,
                         f"局域网直连失败({redact_ip_text(str(lan_err), lang=lang)})，且未登录米家云端",
                         f"LAN control failed ({redact_ip_text(str(lan_err), lang=lang)}) and not signed in to Mijia Cloud",
                     )
                 )
+                err.lan_heartbeat_seen = bool(lan_presence_verified)  # type: ignore[attr-defined]
+                raise err
             raise RuntimeError(_c_tr(lang, "尚未登录米家账号", "Not signed in to Mijia"))
 
-        channel = self._set_cloud_prop(props[0], lan_err, should_backoff_lan, lang=lang)
+        try:
+            if self.is_cloud_offline_cached(str(cfg.did)):
+                logger.debug("跳过云端重试（设备离线短期负缓存命中: %s）", cfg.did)
+                self._raise_cached_cloud_offline(lan_err, lang)
+            channel = self._set_cloud_prop(props[0], lan_err, should_backoff_lan, lang=lang)
+        except Exception as cloud_exc:
+            if lan_presence_verified or should_try_lan:
+                try:
+                    setattr(cloud_exc, "lan_heartbeat_seen", bool(lan_presence_verified))
+                except Exception:
+                    pass
+            raise
         for extra in props[1:]:
             try:
                 self._set_cloud_prop(extra, None, False, lang=lang)
@@ -1866,6 +2016,7 @@ class MijiaLightController:
                         raise
                     local_ip = new_ip
                     _send_member_power_at(local_ip)
+                self.clear_cloud_offline_cache(did)
                 return {"did": did, "name": member_name, "siid": siid, "ok": True, "channel": "lan", "error": None}
             except Exception as lan_exc:
                 logger.debug("灯光组成员局域网控制失败，尝试回退云端: %s", redact_ip_text(str(lan_exc)))
@@ -2162,6 +2313,7 @@ class MijiaLightController:
                             raise
                         local_ip = new_ip
                         _send_member_ct_at(local_ip)
+                    self.clear_cloud_offline_cache(did)
                     return _result(True, "lan")
                 except Exception as exc:
                     lan_err = exc
@@ -2328,7 +2480,20 @@ class MijiaLightController:
                 )
                 return {"did": str(cfg.did), "name": primary_name, "siid": int(cfg.on_siid), "ok": True, "channel": ch, "error": None, "is_primary": True}
             except Exception as exc:
-                return {"did": str(cfg.did), "name": primary_name, "siid": int(cfg.on_siid), "ok": False, "channel": None, "error": redact_ip_text(str(exc), lang=lang), "is_primary": True}
+                return {
+                    "did": str(cfg.did),
+                    "name": primary_name,
+                    "siid": int(cfg.on_siid),
+                    "ok": False,
+                    "channel": None,
+                    "error": redact_ip_text(str(exc), lang=lang),
+                    "is_primary": True,
+                    "lan_heartbeat_seen": (
+                        False
+                        if isinstance(exc, LanUnreachableError)
+                        else getattr(exc, "lan_heartbeat_seen", None)
+                    ),
+                }
 
         with ThreadPoolExecutor(max_workers=min(6, total_tasks)) as pool:
             fut_map: dict[Any, int] = {}
@@ -2398,19 +2563,50 @@ class MijiaLightController:
         )
 
         if power_on or not members:
-            primary_channel = self.set_power(
-                cfg,
-                power_on,
-                brightness=brightness,
-                allow_cloud=allow_cloud,
-                color_temp=color_temp,
-            )
+            try:
+                primary_channel = self.set_power(
+                    cfg,
+                    power_on,
+                    brightness=brightness,
+                    allow_cloud=allow_cloud,
+                    color_temp=color_temp,
+                )
+            except Exception as primary_exc:
+                hb_flag = getattr(primary_exc, "lan_heartbeat_seen", None)
+                lan_verified = bool(
+                    not isinstance(primary_exc, LanUnreachableError)
+                    and (
+                        hb_flag is True
+                        or (
+                            hb_flag is not False
+                            and str(cfg.did or "").isdigit()
+                            and self.lan_client.was_recently_seen_on_lan(
+                                int(cfg.did), within_sec=45.0
+                            )
+                        )
+                    )
+                )
+                if power_on and members and lan_verified:
+                    try:
+                        group_results = self.set_group_members_power(
+                            cfg, True, allow_cloud=True
+                        )
+                        try:
+                            setattr(primary_exc, "group_results", group_results)
+                        except Exception:
+                            pass
+                    except Exception as grp_exc:
+                        logger.debug(
+                            "主灯未回执后联动开启副灯异常（已忽略）: %s",
+                            redact_ip_text(str(grp_exc)),
+                        )
+                raise
             group_results: list[dict[str, Any]] = []
             if members:
                 # 主灯具局域网成功或已验明同网段在线，已证实主机就在桌边；允许组内蓝牙 Mesh / 网关灯具走云端同步。
                 lan_verified = (primary_channel == "lan") or (
                     str(cfg.did or "").isdigit()
-                    and self.lan_client.was_recently_seen_on_lan(int(cfg.did), within_sec=15.0)
+                    and self.lan_client.was_recently_seen_on_lan(int(cfg.did), within_sec=45.0)
                 )
                 member_allow_cloud = allow_cloud or lan_verified
                 group_results = self.set_group_members_power(
@@ -2463,11 +2659,76 @@ class MijiaLightController:
                         "error": redact_ip_text(str(exc), lang=lang),
                     }
             # 务必在读取 primary_fut 结果前等待所有局域网成员关灯结束，即使主灯超时台灯也能熄灭。
-            primary_channel = primary_fut.result()
+            try:
+                primary_channel = primary_fut.result()
+            except Exception as primary_exc:
+                if not isinstance(primary_exc, LanUnreachableError):
+                    if allow_cloud:
+                        err_rem_indices = [
+                            idx
+                            for idx in range(len(members))
+                            if idx not in ordered or not ordered[idx].get("ok")
+                        ]
+                        if err_rem_indices:
+                            with ThreadPoolExecutor(
+                                max_workers=min(6, len(err_rem_indices))
+                            ) as rem_pool:
+                                err_rem_futs = {
+                                    rem_pool.submit(
+                                        self._control_single_group_member,
+                                        cfg,
+                                        members[idx],
+                                        False,
+                                        True,
+                                    ): idx
+                                    for idx in err_rem_indices
+                                }
+                                for fut in as_completed(err_rem_futs):
+                                    idx = err_rem_futs[fut]
+                                    try:
+                                        ordered[idx] = fut.result()
+                                    except Exception as rem_exc:
+                                        m = members[idx]
+                                        ordered[idx] = {
+                                            "did": str(m.get("did") or ""),
+                                            "name": redact_ip_text(
+                                                str(m.get("name") or m.get("model") or m.get("did") or ""),
+                                                lang=lang,
+                                            ),
+                                            "ok": False,
+                                            "error": redact_ip_text(str(rem_exc), lang=lang),
+                                        }
+                    partial_off_results: list[dict[str, Any]] = []
+                    for idx, m in enumerate(members):
+                        if idx in ordered:
+                            partial_off_results.append(ordered[idx])
+                        else:
+                            partial_off_results.append(
+                                {
+                                    "did": str(m.get("did") or ""),
+                                    "name": redact_ip_text(
+                                        str(m.get("name") or m.get("model") or m.get("did") or ""),
+                                        lang=lang,
+                                    ),
+                                    "siid": int(m.get("siid", 2) or 2),
+                                    "ok": False,
+                                    "channel": None,
+                                    "error": _c_tr(
+                                        lang,
+                                        "仅局域网模式跳过云端",
+                                        "Skipped cloud in LAN-only mode",
+                                    ),
+                                }
+                            )
+                    try:
+                        setattr(primary_exc, "group_results", partial_off_results)
+                    except Exception:
+                        pass
+                raise
 
         lan_verified = (primary_channel == "lan") or (
             str(cfg.did or "").isdigit()
-            and self.lan_client.was_recently_seen_on_lan(int(cfg.did), within_sec=15.0)
+            and self.lan_client.was_recently_seen_on_lan(int(cfg.did), within_sec=45.0)
         )
         member_allow_cloud = allow_cloud or lan_verified
         remaining_indices = [
@@ -2614,28 +2875,49 @@ class MijiaLightController:
         target = str(did or "").strip()
         if not target or not self.has_local_credentials():
             return None
+        if self.is_cloud_offline_cached(target):
+            return False
         now = time.monotonic()
-        if (now - self._last_raw_devices_ts) > max_age or target not in self._cached_raw_devices:
+        cached_dev = self._cached_raw_devices.get(target)
+        needs_refresh = (
+            (now - self._last_raw_devices_ts) > max_age
+            or not isinstance(cached_dev, dict)
+            or "isOnline" not in cached_dev
+        )
+        refreshed_ok = not needs_refresh
+        if needs_refresh:
             try:
                 refreshed = self.list_lights(include_all=True)
                 for dev in refreshed or []:
                     if isinstance(dev, dict) and dev.get("did"):
                         self._cached_raw_devices[str(dev["did"])] = dev
                 self._last_raw_devices_ts = time.monotonic()
+                refreshed_ok = True
             except Exception as exc:
                 logger.debug("刷新云端设备在线状态失败（已忽略）: %s", redact_ip_text(str(exc)))
         dev = self._cached_raw_devices.get(target)
-        if isinstance(dev, dict) and "isOnline" in dev:
-            return bool(dev.get("isOnline"))
+        if isinstance(dev, dict) and "isOnline" in dev and refreshed_ok:
+            online_flag = bool(dev.get("isOnline"))
+            if online_flag:
+                self.clear_cloud_offline_cache(target)
+            else:
+                self.mark_cloud_device_offline(target)
+            return online_flag
         return None
 
     def _try_legacy_state(
-        self, cfg: AppConfig, expected_did: Optional[int]
+        self,
+        cfg: AppConfig,
+        expected_did: Optional[int],
+        ip: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         """读取传统 miIO 状态并在成功后持久化协议为 miio_legacy。"""
+        target_ip = ip or cfg.local_ip
+        if not target_ip:
+            return None
         try:
             st = self.lan_client.get_legacy_state(
-                cfg.local_ip,
+                target_ip,
                 cfg.token,
                 ct_min=cfg.color_temp_min,
                 ct_max=cfg.color_temp_max,
@@ -2647,6 +2929,88 @@ class MijiaLightController:
                 self._persist_lan_protocol(cfg, str(cfg.did), "miio_legacy")
             return st
         except Exception:
+            return None
+
+    def _query_lan_full_state_at_ip(
+        self,
+        cfg: AppConfig,
+        target_ip: str,
+        expected_did: Optional[int],
+    ) -> Optional[dict[str, Any]]:
+        """在指定 IP 上执行一次完整局域网属性读取；单播握手超时将原样抛出以供广播重发现。"""
+        if cfg.lan_protocol == "miio_legacy":
+            st = self.lan_client.get_legacy_state(
+                target_ip,
+                cfg.token,
+                ct_min=cfg.color_temp_min,
+                ct_max=cfg.color_temp_max,
+                port=cfg.lan_port,
+                timeout=0.85,
+                expected_did=expected_did,
+            )
+            return {
+                "power": st["is_on"],
+                "brightness": st["brightness"],
+                "color_temp": st["color_temp"],
+                "mode": None,
+                "online": True,
+            }
+
+        query_props = [{"did": cfg.did, "siid": cfg.on_siid, "piid": cfg.on_piid}]
+        idx_b = idx_ct = idx_m = -1
+        if cfg.supports_brightness:
+            idx_b = len(query_props)
+            query_props.append({"did": cfg.did, "siid": cfg.brightness_siid, "piid": cfg.brightness_piid})
+        if cfg.supports_color_temp:
+            idx_ct = len(query_props)
+            query_props.append({"did": cfg.did, "siid": cfg.color_temp_siid, "piid": cfg.color_temp_piid})
+        if cfg.supports_mode:
+            idx_m = len(query_props)
+            query_props.append({"did": cfg.did, "siid": cfg.mode_siid, "piid": cfg.mode_piid})
+
+        try:
+            res = self.lan_client.get_miot_properties(
+                target_ip,
+                cfg.token,
+                query_props,
+                port=cfg.lan_port,
+                timeout=0.95,
+            )
+
+            def _ok_val(idx: int) -> Any:
+                if 0 <= idx < len(res) and res[idx].get("code", -1) == 0 and "value" in res[idx]:
+                    return res[idx]["value"]
+                return None
+
+            p_val = _ok_val(0)
+            b_val = _ok_val(idx_b)
+            ct_val = _ok_val(idx_ct)
+            m_val = _ok_val(idx_m)
+            if cfg.did:
+                self._confirmed_miot_dids.add(str(cfg.did))
+            return {
+                "power": bool(p_val) if p_val is not None else None,
+                "brightness": int(b_val) if b_val is not None else None,
+                "color_temp": int(ct_val) if ct_val is not None else None,
+                "mode": int(m_val) if m_val is not None else None,
+                "online": True,
+            }
+        except (MiIOProtocolError, MiIOTimeoutError) as exc:
+            if isinstance(exc, MiIOHandshakeTimeoutError):
+                raise
+            if self._should_fallback_to_legacy(
+                cfg.lan_protocol, str(cfg.did or ""), exc, model=cfg.model
+            ):
+                st = self._try_legacy_state(cfg, expected_did, ip=target_ip)
+                if st is not None:
+                    return {
+                        "power": st["is_on"],
+                        "brightness": st["brightness"],
+                        "color_temp": st["color_temp"],
+                        "mode": None,
+                        "online": True,
+                    }
+            logger.debug("局域网全属性查询失败: %s", redact_ip_text(str(exc)))
             return None
 
     def get_full_state(
@@ -2671,82 +3035,38 @@ class MijiaLightController:
             and (not has_creds or not allow_cloud or time.monotonic() >= self._lan_rpc_backoff_until)
         ):
             expected_did = int(cfg.did) if str(cfg.did).isdigit() else None
-            if cfg.lan_protocol == "miio_legacy":
-                try:
-                    st = self.lan_client.get_legacy_state(
-                        cfg.local_ip,
-                        cfg.token,
-                        ct_min=cfg.color_temp_min,
-                        ct_max=cfg.color_temp_max,
-                        port=cfg.lan_port,
-                        timeout=0.65,
-                        expected_did=expected_did,
+            try:
+                lan_state = self._query_lan_full_state_at_ip(cfg, cfg.local_ip, expected_did)
+                if lan_state is not None:
+                    self._lan_rpc_backoff_until = -999.0
+                    self.clear_cloud_offline_cache(cfg.did)
+                    return lan_state
+            except MiIOHandshakeTimeoutError as exc:
+                logger.debug("局域网状态查询单播握手超时，尝试广播寻址: %s", redact_ip_text(str(exc)))
+                now_hs = time.monotonic()
+                if (now_hs - self._last_lan_discover_fail_ts) >= 20.0 and str(cfg.did).isdigit():
+                    new_ip = self._discover_and_record_ip(
+                        int(cfg.did), port=cfg.lan_port, timeout=0.45, attempts=2
                     )
-                    return {
-                        "power": st["is_on"],
-                        "brightness": st["brightness"],
-                        "color_temp": st["color_temp"],
-                        "mode": None,
-                        "online": True,
-                    }
-                except Exception as exc:
-                    logger.debug("传统 miIO 状态查询失败: %s", redact_ip_text(str(exc)))
-            else:
-                query_props = [{"did": cfg.did, "siid": cfg.on_siid, "piid": cfg.on_piid}]
-                idx_b = idx_ct = idx_m = -1
-                if cfg.supports_brightness:
-                    idx_b = len(query_props)
-                    query_props.append({"did": cfg.did, "siid": cfg.brightness_siid, "piid": cfg.brightness_piid})
-                if cfg.supports_color_temp:
-                    idx_ct = len(query_props)
-                    query_props.append({"did": cfg.did, "siid": cfg.color_temp_siid, "piid": cfg.color_temp_piid})
-                if cfg.supports_mode:
-                    idx_m = len(query_props)
-                    query_props.append({"did": cfg.did, "siid": cfg.mode_siid, "piid": cfg.mode_piid})
-
-                try:
-                    res = self.lan_client.get_miot_properties(
-                        cfg.local_ip,
-                        cfg.token,
-                        query_props,
-                        port=cfg.lan_port,
-                        timeout=0.65,
-                    )
-
-                    def _ok_val(idx: int) -> Any:
-                        if 0 <= idx < len(res) and res[idx].get("code", -1) == 0 and "value" in res[idx]:
-                            return res[idx]["value"]
-                        return None
-
-                    p_val = _ok_val(0)
-                    b_val = _ok_val(idx_b)
-                    ct_val = _ok_val(idx_ct)
-                    m_val = _ok_val(idx_m)
-                    if cfg.did:
-                        self._confirmed_miot_dids.add(str(cfg.did))
-                    return {
-                        "power": bool(p_val) if p_val is not None else None,
-                        "brightness": int(b_val) if b_val is not None else None,
-                        "color_temp": int(ct_val) if ct_val is not None else None,
-                        "mode": int(m_val) if m_val is not None else None,
-                        "online": True,
-                    }
-                except (MiIOProtocolError, MiIOTimeoutError) as exc:
-                    if not isinstance(exc, MiIOHandshakeTimeoutError) and self._should_fallback_to_legacy(
-                        cfg.lan_protocol, str(cfg.did or ""), exc, model=cfg.model
-                    ):
-                        st = self._try_legacy_state(cfg, expected_did)
-                        if st is not None:
-                            return {
-                                "power": st["is_on"],
-                                "brightness": st["brightness"],
-                                "color_temp": st["color_temp"],
-                                "mode": None,
-                                "online": True,
-                            }
-                    logger.debug("局域网全属性查询失败: %s", redact_ip_text(str(exc)))
-                except Exception as exc:
-                    logger.debug("局域网全属性查询失败: %s", redact_ip_text(str(exc)))
+                    if new_ip:
+                        self._last_lan_discover_fail_ts = -999.0
+                        if new_ip != cfg.local_ip:
+                            self._persist_member_local_ip(cfg, str(cfg.did), new_ip)
+                            try:
+                                lan_state = self._query_lan_full_state_at_ip(cfg, new_ip, expected_did)
+                                if lan_state is not None:
+                                    self._lan_rpc_backoff_until = -999.0
+                                    self.clear_cloud_offline_cache(cfg.did)
+                                    return lan_state
+                            except Exception as retry_exc:
+                                logger.debug("新局域网 IP 全属性查询失败: %s", redact_ip_text(str(retry_exc)))
+                    else:
+                        self._last_lan_discover_fail_ts = time.monotonic()
+                        self.lan_client.forget_device_seen(int(cfg.did))
+                elif str(cfg.did).isdigit():
+                    self.lan_client.forget_device_seen(int(cfg.did))
+            except Exception as exc:
+                logger.debug("局域网全属性查询失败: %s", redact_ip_text(str(exc)))
 
         if not allow_cloud or not has_creds:
             return {
@@ -2758,6 +3078,7 @@ class MijiaLightController:
             }
 
         if self._is_cloud_device_online(str(cfg.did)) is False:
+            self.mark_cloud_device_offline(str(cfg.did))
             return {
                 "power": None,
                 "brightness": None,
@@ -2793,6 +3114,10 @@ class MijiaLightController:
                     cb = _c_ok(c_idx_b)
                     cct = _c_ok(c_idx_ct)
                     cm = _c_ok(c_idx_m)
+                    if cp is not None:
+                        self.clear_cloud_offline_cache(str(cfg.did))
+                    elif cres and self._is_cloud_offline_error(cres[0]):
+                        self.mark_cloud_device_offline(str(cfg.did))
                     return {
                         "power": bool(cp) if cp is not None else None,
                         "brightness": int(cb) if cb is not None else None,
@@ -2802,6 +3127,7 @@ class MijiaLightController:
                         "cloud_online": cp is not None,
                     }
                 if isinstance(cres, dict) and cres.get("code", -1) == 0 and "value" in cres:
+                    self.clear_cloud_offline_cache(str(cfg.did))
                     cp = bool(cres["value"])
                     return {
                         "power": cp,
@@ -2811,7 +3137,11 @@ class MijiaLightController:
                         "online": False,
                         "cloud_online": True,
                     }
+                if self._is_cloud_offline_error(cres):
+                    self.mark_cloud_device_offline(str(cfg.did))
             except Exception as exc:
+                if self._is_cloud_offline_error(exc):
+                    self.mark_cloud_device_offline(str(cfg.did))
                 logger.debug("云端批量查询灯具属性失败（已忽略）: %s", redact_ip_text(str(exc)))
 
         power = self.get_power(cfg)
@@ -2850,6 +3180,7 @@ class MijiaLightController:
                         expected_did=expected_did,
                     )
                     if st["is_on"] is not None or st["brightness"] is not None:
+                        self.clear_cloud_offline_cache(cfg.did)
                         return (st["is_on"], st["brightness"])
                 except Exception as exc:
                     logger.debug("传统 miIO 状态读取失败: %s", redact_ip_text(str(exc)))
@@ -2874,6 +3205,7 @@ class MijiaLightController:
                     if power_val is not None or bright_val is not None:
                         if cfg.did:
                             self._confirmed_miot_dids.add(str(cfg.did))
+                        self.clear_cloud_offline_cache(cfg.did)
                         return (power_val, bright_val)
                 except (MiIOProtocolError, MiIOTimeoutError) as exc:
                     if not isinstance(exc, MiIOHandshakeTimeoutError) and self._should_fallback_to_legacy(
@@ -2913,6 +3245,7 @@ class MijiaLightController:
                         timeout=0.65,
                         expected_did=expected_did,
                     )
+                    self.clear_cloud_offline_cache(cfg.did)
                     return st["is_on"]
                 except Exception as exc:
                     logger.debug("读取传统 miIO 开关状态失败: %s", redact_ip_text(str(exc)))
@@ -2929,6 +3262,7 @@ class MijiaLightController:
                     )
                     if cfg.did:
                         self._confirmed_miot_dids.add(str(cfg.did))
+                    self.clear_cloud_offline_cache(cfg.did)
                     return bool(val)
                 except (MiIOProtocolError, MiIOTimeoutError) as exc:
                     if not isinstance(exc, MiIOHandshakeTimeoutError) and self._should_fallback_to_legacy(
@@ -2936,12 +3270,13 @@ class MijiaLightController:
                     ):
                         st = self._try_legacy_state(cfg, expected_did)
                         if st is not None:
+                            self.clear_cloud_offline_cache(cfg.did)
                             return st["is_on"]
                     logger.debug("局域网查询灯具状态失败，回退云端: %s", redact_ip_text(str(exc)))
                 except Exception as exc:
                     logger.debug("局域网查询灯具状态失败，回退云端: %s", redact_ip_text(str(exc)))
 
-        if not has_creds:
+        if not has_creds or self.is_cloud_offline_cached(str(cfg.did)):
             return None
         with self._lock:
             try:
@@ -2954,8 +3289,13 @@ class MijiaLightController:
                     }
                 )
                 if isinstance(res, dict) and res.get("code", -1) == 0 and "value" in res:
+                    self.clear_cloud_offline_cache(str(cfg.did))
                     return bool(res["value"])
+                if self._is_cloud_offline_error(res):
+                    self.mark_cloud_device_offline(str(cfg.did))
             except Exception as exc:
+                if self._is_cloud_offline_error(exc):
+                    self.mark_cloud_device_offline(str(cfg.did))
                 logger.debug("云端查询灯具状态失败（已忽略）: %s", redact_ip_text(str(exc)))
         return None
 

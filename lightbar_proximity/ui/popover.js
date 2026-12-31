@@ -442,6 +442,15 @@
       bBtn.disabled = retryingLamp;
       bBtn.setAttribute("aria-busy", String(retryingLamp));
       bBtn.onclick = handleRetry;
+    } else if (s.return_unlock_required) {
+      banner.hidden = false;
+      bText.textContent = s.clamshell_closed && !s.clamshell_mode_enabled
+        ? t("clamshell_closed_blocked_note")
+        : t("return_unlock_required_note");
+      bBtn.textContent = retryingLamp ? t("retrying_btn") : t("retry_btn");
+      bBtn.disabled = retryingLamp;
+      bBtn.setAttribute("aria-busy", String(retryingLamp));
+      bBtn.onclick = handleRetry;
     } else if (stateUnknown) {
       banner.hidden = false;
       bText.textContent = t("lamp_state_unknown_sync");
@@ -666,7 +675,7 @@
       var showUpd = uState === "ready" || uState === "available" || uState === "downloading";
       updBar.hidden = !showUpd;
       if (showUpd) {
-        var latestVer = normalizeVerTag(upd.latest_version) || normalizeVerTag(s.version) || "v2.1.1";
+        var latestVer = normalizeVerTag(upd.latest_version) || normalizeVerTag(s.version) || "v2.1.2";
         var canInst = uState === "ready" && !!upd.can_install;
         if (uState === "ready") {
           updText.textContent = t(canInst ? "pop_update_ready" : "pop_update_downloaded", { ver: latestVer });

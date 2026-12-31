@@ -2766,7 +2766,7 @@
   function renderAboutUpdateCard(s) {
     var u = (s && s.update) || {};
     var uState = u.state || "idle";
-    var curVer = normalizeVerTag((s && s.version) || u.current_version) || "v2.1.1";
+    var curVer = normalizeVerTag((s && s.version) || u.current_version) || "v2.1.2";
     var latestVer = normalizeVerTag(u.latest_version) || curVer;
     var checkedText = formatCheckedTime(u.checked_at);
     var pct = calcUpdatePercent(u);

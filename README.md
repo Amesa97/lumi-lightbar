@@ -2,7 +2,7 @@
 
 **Ambient Desk Lighting & Proximity Automation for macOS**  
 **macOS 桌面智能照明与近场自动化伴侣**  
-`Repository / Package: lumi-lightbar` · `Version: 2.1.1` · `License: GPL-3.0-or-later`  
+`Repository / Package: lumi-lightbar` · `Version: 2.1.2` · `License: GPL-3.0-or-later`  
 [![CI](https://github.com/Amesa97/lumi-lightbar/actions/workflows/ci.yml/badge.svg)](https://github.com/Amesa97/lumi-lightbar/actions/workflows/ci.yml)
 
 Lumi integrates macOS wake/unlock events, built-in Bluetooth Low Energy proximity & Mac lock/unlock (adapted from `BLEUnlock` v1.12.2 into a single native module), the built-in Apple Ambient Light Sensor (`AppleSPUALS`), and Xiaomi Smart Home (`mijiaAPI` + local `miIO` LAN) so your monitor light bar, desk lighting group, external displays, and Mac work together seamlessly—without installing or running separate apps. Version 2.1 refines the **`光感 (Light)` / `随身 (Presence)` dual-module architecture** with a single-page Presence workspace, 11 collapsed-by-default secondary menus with live summaries, a **two-block Menu Bar Popover** with one-click full Console entry, **built-in signed GitHub Releases auto-updates**, instant bilingual (`中文 / EN`) switching, and a **4-state adaptive menu bar icon** (`lit` / `standby` / `paused` / `offline`).
@@ -92,7 +92,7 @@ Lumi 将 macOS 锁屏/唤醒、**内置蓝牙近场感应与靠近解锁/离开�
 
 ### Option 1: Standalone macOS App (`Lumi.app` / DMG)
 
-1. Download `Lumi-2.1.1-arm64.dmg` from Releases (or build locally — see [RELEASE.md](RELEASE.md)).
+1. Download `Lumi-2.1.2-arm64.dmg` from Releases (or build locally — see [RELEASE.md](RELEASE.md)).
 2. Drag **`Lumi.app`** into **`/Applications`**.
    - **Gatekeeper Note / 首次打开提示**：If your DMG is signed without Apple Developer notarization and macOS reports that `Lumi.app` cannot be verified on first launch, run `xattr -cr /Applications/Lumi.app` in Terminal or click **Open Anyway (`仍要打开`)** under **System Settings → Privacy & Security (`系统设置 → 隐私与安全性`)**.
 3. Open **Lumi** from Applications (appears as the 4-state **`i`** template icon in the top menu bar—`lit`, `standby`, `paused`, or `offline`—with no persistent Dock icon).

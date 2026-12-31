@@ -310,6 +310,9 @@ def _handle_apply_scene(rt: DaemonRuntime, task: dict[str, Any]) -> None:
 
 
 def _handle_sync_state(rt: DaemonRuntime, task: dict[str, Any]) -> None:
+    clear_cloud_fn = getattr(rt.controller, "clear_cloud_offline_cache", None)
+    if callable(clear_cloud_fn):
+        clear_cloud_fn()
     rt.sync_device_and_lan(rt.state["config"])
     cur_cfg = rt.state["config"]
     with rt.lock:
@@ -365,15 +368,29 @@ def _handle_restore_lamp_auto(rt: DaemonRuntime, task: dict[str, Any]) -> None:
 def _handle_lan_scan_or_recheck(rt: DaemonRuntime, task: dict[str, Any]) -> None:
     kind = str(task.get("kind") or "lan_recheck")
     cur_cfg = rt.state["config"]
-    # lan_scan：用户点“重试”，会先向云端刷新密钥与地址；
+    # lan_scan：用户点“重试”，会先清除云端离线负缓存并向云端刷新密钥与地址；
     # lan_recheck：离线期间后台每分钟静默复查一次（不访问云端账号接口），灯具重启后自动恢复。
-    if kind == "lan_scan" and cur_cfg.did and rt.controller.has_local_credentials():
-        try:
-            rt.controller.sync_device_lan_metadata(cur_cfg)
-        except Exception as exc:
-            logger.warning("刷新局域网密钥与地址失败: %s", rt.env.redact_ip_text(str(exc)))
+    if kind == "lan_scan":
+        clear_cloud_fn = getattr(rt.controller, "clear_cloud_offline_cache", None)
+        if callable(clear_cloud_fn):
+            clear_cloud_fn()
+        if cur_cfg.did and rt.controller.has_local_credentials():
+            try:
+                rt.controller.sync_device_lan_metadata(cur_cfg)
+            except Exception as exc:
+                logger.warning("刷新局域网密钥与地址失败: %s", rt.env.redact_ip_text(str(exc)))
     rt.state["last_lan_recheck_ts"] = time.monotonic()
-    found_ip = rt.controller.probe_lan(cur_cfg, timeout=1.0) if cur_cfg.did else None
+    found_ip = None
+    if cur_cfg.did:
+        if kind == "lan_scan":
+            found_ip = rt.controller.probe_lan(cur_cfg, timeout=1.0)
+        else:
+            try:
+                found_ip = rt.controller.probe_lan(
+                    cur_cfg, timeout=1.0, clear_cloud_cache=False
+                )
+            except TypeError:
+                found_ip = rt.controller.probe_lan(cur_cfg, timeout=1.0)
     if found_ip:
         route_ip = rt.get_route_local_ip(found_ip)
         with rt.lock:
@@ -386,6 +403,11 @@ def _handle_lan_scan_or_recheck(rt: DaemonRuntime, task: dict[str, Any]) -> None
         else {"online": False}
     )
     online = bool(full.get("online") or full.get("cloud_online"))
+    if not online and found_ip and cur_cfg.did:
+        full = rt.controller.get_full_state(
+            cur_cfg, allow_cloud=not cur_cfg.auto_lan_only
+        )
+        online = bool(full.get("online") or full.get("cloud_online"))
     if online:
         if rt.state.get("device_online") is not True:
             logger.info("主灯具已恢复连接 (%s)", "重试" if kind == "lan_scan" else "后台复查")
@@ -434,7 +456,7 @@ def _handle_lan_scan_or_recheck(rt: DaemonRuntime, task: dict[str, Any]) -> None
                         rt.state["last_event_time"] = datetime.now().strftime("%H:%M:%S")
                     logger.info("Wi-Fi 恢复后自动补发锁屏关灯成功")
                 except rt.env.LanUnreachableError:
-                    rt.mark_device_offline()
+                    rt.mark_device_offline(rpc_unresponsive=False)
                     rt.mark_away_from_lan()
                 except Exception as exc:
                     logger.debug(
@@ -444,11 +466,26 @@ def _handle_lan_scan_or_recheck(rt: DaemonRuntime, task: dict[str, Any]) -> None
             else:
                 rt.state["pending_away_off"] = False
     else:
-        with rt.lock:
-            rt.state["device_online"] = False
-            rt.state["lan_rpc_unresponsive"] = bool(found_ip)
+        rt.mark_device_offline(rpc_unresponsive=bool(found_ip))
         if cur_cfg.auto_lan_only and not found_ip:
             rt.mark_away_from_lan()
+
+    lan_home_verified = bool(found_ip or full.get("online"))
+    if kind == "lan_scan" and (lan_home_verified or (online and not cur_cfg.auto_lan_only)):
+        remote_blocked = bool(
+            cur_cfg.block_remote_unlock
+            and rt.env.is_remote_session_active()
+            and not rt.current_ble_presence_flags()[0]
+        )
+        with rt.lock:
+            if (
+                rt.engine.return_unlock_required
+                and not rt.engine.screen_locked
+                and not rt.engine.is_clamshell_blocked()
+                and not remote_blocked
+            ):
+                rt.engine.clear_return_unlock_required()
+                logger.info("手动探测确认回到主灯局域网且桌面未锁定，已恢复自动控灯")
 
     _update_result(
         task,
@@ -741,7 +778,7 @@ def _handle_lan_wake_retry(rt: DaemonRuntime, task: dict[str, Any]) -> None:
                     rt.state["last_lan_route_ip"] = route_ip
             logger.info("Wi-Fi 重连后确认回到主灯局域网，已恢复自动控灯")
             rt.schedule_ui_refresh()
-        elif retry_attempt < 2:
+        elif retry_attempt < 3:
             rt.schedule_lan_wake_retry(
                 retry_event,
                 task.get("rssi"),
@@ -783,8 +820,35 @@ def _handle_lan_wake_retry(rt: DaemonRuntime, task: dict[str, Any]) -> None:
             logger.info("Wi-Fi 重连宽限补发关灯成功")
             rt.schedule_ui_refresh()
         except rt.env.LanUnreachableError:
+            rt.mark_device_offline(rpc_unresponsive=False)
             rt.mark_away_from_lan()
         except Exception as exc:
+            partial_group_res = getattr(exc, "group_results", None)
+            if isinstance(partial_group_res, list):
+                summary = rt.controller.summarize_group_results(
+                    partial_group_res, False, cur_cfg.language
+                )
+                with rt.lock:
+                    rt.state["last_group_power"] = summary["power_on"]
+                    rt.state["group_error"] = summary["error"] or ""
+            wedged = rt.detect_primary_rpc_wedged(cur_cfg, exc=exc)
+            rt.mark_device_offline(rpc_unresponsive=wedged)
+            if wedged:
+                with rt.lock:
+                    rt.state["away_from_lan"] = False
+                    rt.state["pending_away_off"] = False
+                    rt.engine.last_known_power = None
+                    rt.state["unconfirmed_power"] = {
+                        "power": False,
+                        "time": datetime.now().strftime("%H:%M"),
+                    }
+                    rt.engine.last_event_summary = rt.engine._format_summary(
+                        "指令已发出·灯具未回执",
+                        str(task.get("event") or "screen_locked"),
+                        task.get("rssi"),
+                    )
+                    rt.state["last_event_time"] = datetime.now().strftime("%H:%M:%S")
+                rt.schedule_ui_refresh()
             logger.debug("锁屏关灯宽限重试失败（已忽略）: %s", exc)
         return
 
@@ -813,7 +877,7 @@ def _handle_lan_wake_retry(rt: DaemonRuntime, task: dict[str, Any]) -> None:
                             rt.state["last_lan_route_ip"] = route_ip
                     logger.info("Wi-Fi 重连后确认回到主灯局域网（光线充足免开灯），已恢复自动控灯")
                     rt.schedule_ui_refresh()
-                elif retry_attempt < 2:
+                elif retry_attempt < 3:
                     rt.schedule_lan_wake_retry(
                         retry_event,
                         task.get("rssi"),
@@ -821,6 +885,8 @@ def _handle_lan_wake_retry(rt: DaemonRuntime, task: dict[str, Any]) -> None:
                         decision=None,
                         attempt=retry_attempt + 1,
                     )
+                else:
+                    rt.mark_away_from_lan()
             return
 
         target_b = task.get("brightness")
@@ -883,7 +949,7 @@ def _handle_lan_wake_retry(rt: DaemonRuntime, task: dict[str, Any]) -> None:
             logger.info("Wi-Fi 重连宽限补发开灯成功: brightness=%s", target_b)
             rt.schedule_ui_refresh()
         except rt.env.LanUnreachableError:
-            if unlock_retry and retry_attempt < 2:
+            if unlock_retry and retry_attempt < 3:
                 rt.schedule_lan_wake_retry(
                     retry_event,
                     task.get("rssi"),
@@ -892,8 +958,40 @@ def _handle_lan_wake_retry(rt: DaemonRuntime, task: dict[str, Any]) -> None:
                     attempt=retry_attempt + 1,
                 )
             else:
+                rt.mark_device_offline(rpc_unresponsive=False)
                 rt.mark_away_from_lan()
         except Exception as exc:
+            partial_group_res = getattr(exc, "group_results", None)
+            if isinstance(partial_group_res, list):
+                summary = rt.controller.summarize_group_results(
+                    partial_group_res, True, cur_cfg.language
+                )
+                with rt.lock:
+                    rt.state["last_group_power"] = summary["power_on"]
+                    rt.state["group_error"] = summary["error"] or ""
+                if any(isinstance(r, dict) and r.get("ok") for r in partial_group_res):
+                    rt.push_ct_after_group_power_on(
+                        cur_cfg, target_ct, reason="lan_retry_power_on", allow_cloud=True
+                    )
+            wedged = rt.detect_primary_rpc_wedged(cur_cfg, exc=exc)
+            rt.mark_device_offline(rpc_unresponsive=wedged)
+            if wedged:
+                with rt.lock:
+                    rt.state["away_from_lan"] = False
+                    if unlock_retry and not rt.engine.is_clamshell_blocked():
+                        rt.engine.clear_return_unlock_required()
+                    rt.engine.last_known_power = None
+                    rt.state["unconfirmed_power"] = {
+                        "power": True,
+                        "time": datetime.now().strftime("%H:%M"),
+                    }
+                    rt.engine.last_event_summary = rt.engine._format_summary(
+                        "指令已发出·灯具未回执",
+                        str(task.get("event") or "screen_wake"),
+                        task.get("rssi"),
+                    )
+                    rt.state["last_event_time"] = datetime.now().strftime("%H:%M:%S")
+                rt.schedule_ui_refresh()
             logger.debug("唤醒宽限重试失败（已忽略）: %s", exc)
 
 
@@ -1274,18 +1372,24 @@ def _handle_set_group_power(rt: DaemonRuntime, task: dict[str, Any]) -> None:
         with rt.lock:
             rt.state["last_group_power"] = summary.get("power_on")
             rt.state["group_error"] = str(summary.get("error") or "")
-        primary_in_group = any(
-            isinstance(r, dict) and r.get("is_primary")
-            for r in (summary.get("results") or [])
+        primary_item = next(
+            (
+                r
+                for r in (summary.get("results") or [])
+                if isinstance(r, dict) and r.get("is_primary")
+            ),
+            None,
         )
-        if (
-            primary_in_group
-            and not summary.get("primary_ok")
-            and rt.detect_primary_rpc_wedged(cur_cfg)
-        ):
-            rt.mark_device_offline(rpc_unresponsive=True)
-            summary["lan_rpc_unresponsive"] = True
-            summary["lan_uptime_seconds"] = rt.primary_lan_uptime(cur_cfg)
+        if primary_item is not None and not summary.get("primary_ok"):
+            carrier = RuntimeError(str(primary_item.get("error") or "primary failed"))
+            hb_seen = primary_item.get("lan_heartbeat_seen")
+            if isinstance(hb_seen, bool):
+                carrier.lan_heartbeat_seen = hb_seen  # type: ignore[attr-defined]
+            wedged = rt.detect_primary_rpc_wedged(cur_cfg, exc=carrier)
+            rt.mark_device_offline(rpc_unresponsive=wedged)
+            if wedged:
+                summary["lan_rpc_unresponsive"] = True
+                summary["lan_uptime_seconds"] = rt.primary_lan_uptime(cur_cfg)
         if summary.get("ok"):
             g_title = str(summary.get("group_name") or "桌面灯光组")
             with rt.lock:

@@ -1,3 +1,18 @@
+## [2.1.2] - 2026-12-31
+
+- **主灯固件假死时联动副灯照常点亮（Synced Secondary Desk Lights Turn On When Primary Is RPC-Wedged）**：
+  - 修复 `controller.py` `set_power_with_group` 在 `power_on=True` 时因先同步等待主灯成功而导致主挂灯（如 `xiaomi.light.bar2` 长时间通电后加密通道死锁）报错即中止副灯开灯的问题：只要主灯 `UDP 54321` 明文握手证实主机位于居家书桌局域网内，仍照常并发开启联动副灯（如 `yeelink.light.lamp9`）并同步色温，再原样向上传播主灯未回执异常；当主灯无局域网握手回包（离家或断电）时严格保持安全门控不误开副灯。
+- **固件假死识别防漏判、云端离线 45 秒短期负缓存与一次性系统通知（Reliable Wedge Tagging, 45s Cloud-Offline Negative Cache & One-Time Notification）**：
+  - 将局域网同网段握手存活标记（`lan_heartbeat_seen`）随回退异常透传并将心跳窗口拓宽至 `45s`，消除代理/TUN 抖动导致云端回退耗时 `15～19s` 时 `detect_primary_rpc_wedged()` 误判为普通连接错误的问题。
+  - 在 `MijiaLightController` 按 `did` 缓存米家云端已确认的 `isOnline=False` / `-704042011（设备离线）` 状态 `45s`（在手动点击「重试」/`lan_scan`、「同步状态」/`sync_state`、`probe_lan` 或局域网加密 RPC 恢复成功时立即清除），使自动事件跳过无效双次云端重试，将单次后台耗时由 `5～19s` 压降至 `< 1s`。
+  - 当主灯 `lan_rpc_unresponsive` 首次由 `False -> True` 进入固件假死态时，推送一次中英文系统通知（单次假死周期 / 6 小时限流，在线恢复后自动重置），及时提醒断电 10 秒恢复。
+- **离线/假死期间跳过护眼与节律硬件空转（Skip Doomed Wellness & Rhythm Hardware Cues While Offline/Wedged）**：
+  - 在 `step_wellness` 与 `execute_wellness_commands` 中，当 `device_online == False` 或 `lan_rpc_unresponsive == True` 时跳过日间微光、专注呼吸涟漪与节律色温硬件指令（专注与护眼计时本身照常累计并在桌面提示），且在灯效首次撞上假死/离线主灯时立即更新 `mark_device_offline(rpc_unresponsive=...)`。
+- **主灯 DHCP 换 IP 自动重发现对齐（Primary Lamp DHCP IP Auto-Rediscovery Parity）**：
+  - `sync_device_lan_metadata` 在云端设备在线且汇报了不同于本地的新 `localip`、同时旧 IP 快速单播握手失败时自动更新并同步持久化至主配置、`group_devices` 与 `light_groups`；`probe_lan`、`_execute_lan_props` 与 `get_full_state` 统一补齐单播握手超时后的 2 次广播重发现与多处配置同步回写。
+- **唤醒慢连 Wi-Fi 暂停锁存自愈、小面板提示条对齐与盲控切换修复（Wake Wi-Fi Unlatching, Popover Banner Parity & Blind `manual_toggle`）**：
+  - `onSystemWake_` 唤醒立即清空局域网不可达退避缓存，并将 `lan_wake_retry` 扩充至 3 次宽限重试（`2.5s + 3.5s + 5.0s`，覆盖约 `11s` 慢速 Wi-Fi 关联）；桌面已解锁、未合盖受阻且非远控状态下点击「重试」（`lan_scan`）探通局域网时自动解除残留的 `return_unlock_required` 暂停锁存；菜单栏小面板补齐 `return_unlock_required` 提示条与一键恢复入口，`ProximityEngine.manual_toggle` 在未知灯态盲控期间结合 `unconfirmed_power` 支持双向开关翻转。
+
 ## [2.1.1] - 2026-12-29
 
 - **英文板块分段胶囊 `#moduleSeg` 50/50 网格对齐修复（English `#moduleSeg` 50/50 Grid Containment Fix）**：

@@ -338,7 +338,7 @@ class MockLumiBackend:
             self.mock_latest_release: dict[str, Any] | None = None
             self.update_state: dict[str, Any] = {
                 "state": "idle",
-                "current_version": "2.1.1",
+                "current_version": "2.1.2",
                 "latest_version": None,
                 "release_notes": "",
                 "release_url": None,
@@ -455,7 +455,7 @@ class MockLumiBackend:
 
     def _build_update_snapshot(self) -> dict[str, Any]:
         snap = copy.deepcopy(self.update_state)
-        snap.setdefault("current_version", "2.1.1")
+        snap.setdefault("current_version", "2.1.2")
         snap["can_install"] = bool(snap.get("state") == "ready" and snap.get("can_install"))
         return snap
 
@@ -567,7 +567,7 @@ class MockLumiBackend:
             return {
                 "ok": True,
                 "app_name": "Lumi",
-                "version": "2.1.1",
+                "version": "2.1.2",
                 "language": self.cfg.language,
                 "resolved_language": lang,
                 "ui_theme": self.cfg.ui_theme,
@@ -994,6 +994,9 @@ class MockLumiBackend:
             return {"ok": True}
 
         if act == "lan_scan":
+            clamshell_blocked = bool(
+                self.clamshell_closed and not self.cfg.clamshell_mode_enabled
+            )
             if self.lan_scan_result_override is not None:
                 res = copy.deepcopy(self.lan_scan_result_override)
                 self.lan_scan_result_override = None
@@ -1001,6 +1004,8 @@ class MockLumiBackend:
                     self.device_online = True
                     self.lan_rpc_unresponsive = False
                     self.away_from_lan = False
+                    if not self.screen_locked and not clamshell_blocked:
+                        self.return_unlock_required = False
                     if self.last_known_power is None:
                         self.last_known_power = (
                             bool(self.unconfirmed_power["power"])
@@ -1009,11 +1014,19 @@ class MockLumiBackend:
                             else True
                         )
                     self.unconfirmed_power = None
+                elif res.get("found") or res.get("lan_rpc_unresponsive"):
+                    self.away_from_lan = False
+                    if not self.screen_locked and not clamshell_blocked:
+                        self.return_unlock_required = False
                 res.setdefault("ok", True)
                 res["state"] = self.get_state()
                 return res
             online = self.device_online is True
             found = online or self.lan_rpc_unresponsive
+            if found:
+                self.away_from_lan = False
+                if not self.screen_locked and not clamshell_blocked:
+                    self.return_unlock_required = False
             return {
                 "ok": True,
                 "found": found,
@@ -1402,7 +1415,7 @@ class MockLumiBackend:
 
         if act == "update_check":
             now_ts = round(time.time(), 2)
-            cur_ver = str(self.update_state.get("current_version") or "2.1.1")
+            cur_ver = str(self.update_state.get("current_version") or "2.1.2")
             rel = self.mock_latest_release
             self.update_state["checked_at"] = now_ts
             self.update_state["error"] = None
@@ -1494,7 +1507,7 @@ class MockLumiBackend:
         if act == "update_download":
             cur_st = self.update_state.get("state")
             latest_ver = self.update_state.get("latest_version")
-            cur_ver = str(self.update_state.get("current_version") or "2.1.1")
+            cur_ver = str(self.update_state.get("current_version") or "2.1.2")
             if cur_st == "ready":
                 return {
                     "ok": True,

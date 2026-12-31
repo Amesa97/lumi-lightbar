@@ -2330,3 +2330,53 @@ test('Single-page 随身 consolidation, secondary menu collapsed defaults, smart
   await h2.flushMicrotasks();
   assert.equal(h2.doc.getElementById('bleBackupMenu').open, false);
 });
+
+test('v2.1.2 Popover displays return_unlock_required banner when online and recovers via lan_scan Retry', async () => {
+  const popState = makeBaseState({
+    version: '2.1.2',
+    device_online: true,
+    away_from_lan: false,
+    return_unlock_required: true,
+    clamshell_closed: false,
+    clamshell_mode_enabled: false,
+  });
+  const actions = [];
+  const p = createDomTestHarness('popover.html', 'popover.js', async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url === '/api/state') return response(popState);
+    if (url === '/api/action' && body) {
+      actions.push(body);
+      if (body.action === 'lan_scan') {
+        popState.return_unlock_required = false;
+        return response({
+          ok: true,
+          found: true,
+          online: true,
+          lan_rpc_unresponsive: false,
+          state: popState,
+        });
+      }
+      return response({ ok: true, state: popState });
+    }
+    return response({ ok: true, state: popState });
+  });
+  await p.flushMicrotasks();
+
+  // 1. Online + away_from_lan=false + return_unlock_required=true -> shows paused recovery banner in zh & en
+  assert.equal(p.doc.getElementById('popBanner').hidden, false);
+  assert.match(p.doc.getElementById('popBannerText').textContent, /解锁一次后恢复自动控灯/);
+  assert.equal(p.doc.getElementById('popBannerBtn').textContent, '重试');
+
+  popState.language = 'en';
+  popState.resolved_language = 'en';
+  p.win.__lbRefresh();
+  await p.flushMicrotasks();
+  assert.match(p.doc.getElementById('popBannerText').textContent, /return to lamp LAN and unlock once/i);
+  assert.equal(p.doc.getElementById('popBannerBtn').textContent, 'Retry');
+
+  // 2. Clicking Retry triggers lan_scan and hides #popBanner once return_unlock_required clears
+  p.doc.getElementById('popBannerBtn').dispatchEvent({ type: 'click' });
+  await p.flushMicrotasks();
+  assert.ok(actions.some(a => a.action === 'lan_scan'));
+  assert.equal(p.doc.getElementById('popBanner').hidden, true);
+});

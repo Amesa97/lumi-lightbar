@@ -960,6 +960,11 @@ class LightBarDelegate(NSObject):
 
     def onSystemWake_(self, notification) -> None:
         self._state["system_asleep"] = False
+        ctrl = self._state.get("controller")
+        if ctrl is not None:
+            clear_fn = getattr(ctrl, "clear_lan_unreachable_backoff", None)
+            if callable(clear_fn):
+                clear_fn()
         self._ensure_accessory_no_dock()
         clamshell_now = is_clamshell_closed()
         self._state["clamshell_closed"] = clamshell_now
